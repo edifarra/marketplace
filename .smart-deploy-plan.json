@@ -1,28 +1,15 @@
 {
   "schemaVersion": 1,
-  "base": "59f324760d49dc5ae0119a9d3a6eee2eea1241a9",
+  "base": "ee1bb92da95534a0dfd97d187de2af1b2ccffb27",
   "files": [
     ".smart-deploy-plan.json",
-    "lib/inventory.ts",
     "lib/marketplace-queue-worker.ts",
-    "lib/marketplace-queue.ts",
-    "lib/mercado-livre-orders.ts",
+    "lib/mercado-livre-payment-reconciliation.ts",
     "lib/mercado-livre-payment-webhook.ts",
-    "lib/mercado-livre-sale-finance.ts",
-    "lib/shopee-orders.ts",
-    "scripts/import-financial-october-2026.mjs",
-    "scripts/smart-migration-confirmation.mjs",
-    "scripts/smart-test-runner.mjs",
-    "scripts/verify-financial-october-2026.mjs",
-    "supabase/migrations/20261123190000_separate_sale_and_payment_finance.sql",
-    "tests/inventory-sale-financial-persistence.test.ts",
-    "tests/mercado-livre-finance-prevention.test.ts",
+    "supabase/migrations/20261201100000_reconcile_unlinked_mercado_livre_payments.sql",
     "tests/mercado-livre-finance-separation-sql.test.mjs",
-    "tests/mercado-livre-payment-integrity.test.ts",
-    "tests/mercado-livre-payment-queue-failure.test.ts",
-    "tests/mercado-livre-payment-webhook.test.ts",
-    "tests/mercado-livre-sale-finance.test.ts",
-    "tests/smart-migration-confirmation.test.mjs"
+    "tests/mercado-livre-payment-reconciliation.test.ts",
+    "tests/mercado-livre-payment-webhook.test.ts"
   ],
   "dependenciesChanged": false
 }

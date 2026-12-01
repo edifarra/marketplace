@@ -33,6 +33,7 @@ async function setup() {
       ('${otherSale}','mercado_livre','order-2','{"marketplace_account_id":"${account}"}',15.79,null,null);`);
   await db.exec(readFileSync("supabase/migrations/20261123170000_create_sale_financial_identifiers.sql", "utf8"));
   await db.exec(readFileSync("supabase/migrations/20261123190000_separate_sale_and_payment_finance.sql", "utf8"));
+  await db.exec(readFileSync("supabase/migrations/20261201100000_reconcile_unlinked_mercado_livre_payments.sql", "utf8"));
   return db;
 }
 
@@ -98,8 +99,10 @@ test("multiple payments and duplicate webhook deliveries are idempotent; later d
     assert.equal((await db.query("select count(*)::int n from marketplace_payment_finance_history")).rows[0].n, 2);
     assert.equal((await db.query("select source_activity_id from marketplace_payment_finance where payment_id='payment-a'")).rows[0].source_activity_id, "activity");
     await persist(db, { payments: [observation("payment-a", { status: "refunded", transaction_amount_refunded: 20, api_updated_at: "2026-11-24T12:00:00Z" })], refs: { resource: "/collections/later-reference", notification_payment_id: "payment-a" } });
+    await persist(db, { payments: [observation("payment-a", { status: "approved", net_received_amount: 99, api_updated_at: "2026-11-22T12:00:00Z" })], refs: { resource: "/collections/stale-reference", notification_payment_id: "payment-a" } });
     assert.equal((await db.query("select status from marketplace_payment_finance where payment_id='payment-a'")).rows[0].status, "refunded");
-    assert.equal((await db.query("select count(*)::int n from marketplace_payment_finance_history where payment_id='payment-a'")).rows[0].n, 2);
+    assert.equal((await db.query("select net_received_amount from marketplace_payment_finance where payment_id='payment-a'")).rows[0].net_received_amount, "14.43");
+    assert.equal((await db.query("select count(*)::int n from marketplace_payment_finance_history where payment_id='payment-a'")).rows[0].n, 3);
     const referenceHistory = (await db.query("select original_references->'reference_history' refs from marketplace_payment_finance where payment_id='payment-a'")).rows[0].refs;
     assert.ok(referenceHistory.some(ref => ref.resource === "/collections/first-reference"));
     assert.ok(referenceHistory.some(ref => ref.resource === "/collections/later-reference"));
@@ -179,5 +182,24 @@ test("claim marks stale payments as errors and keeps stale non-payments retryabl
     const order = (await db.query("select status,attempt_count from marketplace_activities where id=$1", [orderActivity])).rows[0];
     assert.equal(order.status, "processing");
     assert.equal(order.attempt_count, 1);
+  } finally { await db.close(); }
+});
+
+test("reconciliation claim serializes duplicate deliveries and permits only explicit later attempts after failure", async () => {
+  const db = await setup();
+  try {
+    const claim = (owner) => db.query("select claim_mercado_livre_payment_reconciliation($1,$2,$3) result", [account, "order-locked", owner]);
+    const finish = (owner, succeeded) => db.query("select finish_mercado_livre_payment_reconciliation($1,$2,$3,$4,$5) result", [account, "order-locked", owner, succeeded, succeeded ? null : "API unavailable"]);
+    assert.equal((await claim("orders-a")).rows[0].result.claimed, true);
+    assert.equal((await claim("orders-b")).rows[0].result.claimed, false);
+    await finish("orders-a", false);
+    assert.equal((await claim("orders-b")).rows[0].result.claimed, true);
+    await finish("orders-b", true);
+    assert.equal((await claim("orders-c")).rows[0].result.claimed, false);
+    const stored = (await db.query("select status,last_error from marketplace_payment_reconciliation_runs where account_id=$1 and order_id='order-locked'", [account])).rows[0];
+    assert.deepEqual(stored, { status: "completed", last_error: null });
+    const security = (await db.query("select relrowsecurity,relforcerowsecurity from pg_class where relname='marketplace_payment_reconciliation_runs'")).rows[0];
+    assert.deepEqual(security, { relrowsecurity: true, relforcerowsecurity: true });
+    assert.equal((await db.query("select has_table_privilege('service_role','marketplace_payment_reconciliation_runs','select') allowed")).rows[0].allowed, false);
   } finally { await db.close(); }
 });

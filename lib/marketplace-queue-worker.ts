@@ -1,6 +1,7 @@
 import { getMercadoLivreAccountForNotification, getMercadoLivreItem, getMercadoLivreLastModeration } from "./mercado-livre";
 import { processMercadoLivreOrder, processMercadoLivreShipment } from "./mercado-livre-orders";
 import { MercadoLivrePaymentIntegrityError, processMercadoLivrePaymentNotification } from "./mercado-livre-payment-webhook";
+import { reconcileUnlinkedMercadoLivrePayments } from "./mercado-livre-payment-reconciliation";
 import {
   completeQueuedActivity,
   failQueuedActivity,
@@ -121,7 +122,9 @@ async function processMercadoLivreActivity(activity: Record<string, any>) {
 
   const orderId = extractMercadoLivreOrderId(payload) || String(storedPayload.order?.id || activity.order_id || "");
   if (!orderId) throw new Error("ID da venda nao encontrado na notificacao.");
-  return processMercadoLivreOrder(orderId, account, payload, undefined, undefined, String(activity.id));
+  const saleResult = await processMercadoLivreOrder(orderId, account, payload, undefined, undefined, String(activity.id));
+  const financialReconciliation = await reconcileUnlinkedMercadoLivrePayments(account, orderId, String(activity.id));
+  return { ...saleResult, financialReconciliation };
 }
 
 async function processMercadoLivreItemActivity(activity: Record<string, any>, payload: Record<string, any>) {

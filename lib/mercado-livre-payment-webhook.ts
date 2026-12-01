@@ -35,7 +35,8 @@ export async function processMercadoLivrePaymentNotification(
   account: MarketplaceAccountConfig,
   activityId: string,
   dependencies: Partial<PaymentProcessorDependencies> = {},
-  expectedOrderId?: string
+  expectedOrderId?: string,
+  reconciliation?: { origin: "orders_v2_reconciliation"; orderActivityId: string; originalPaymentActivityId?: string; requireCompleteCapture?: boolean }
 ) {
   const deps = { ...defaultDependencies, ...dependencies };
   const sellerId = String(account.seller_id || account.account_id || "").trim();
@@ -95,6 +96,11 @@ export async function processMercadoLivrePaymentNotification(
   if (!finance.payments.some((payment: Row) => String(payment.id) === paymentId)) {
     throw contextError("O pagamento notificado nao foi capturado; a atividade sera repetida.", orderId);
   }
+  const capturedPaymentIds = new Set((finance.payments || []).map((payment: Row) => String(payment.id)));
+  const missingPaymentIds = (finance.order_payment_ids || []).filter((id: string) => !capturedPaymentIds.has(String(id)));
+  if (reconciliation?.requireCompleteCapture && (finance.errors.length > 0 || missingPaymentIds.length > 0)) {
+    throw contextError(`Captura financeira incompleta; nenhum registro foi vinculado (${finance.errors.length} pagamento(s) indisponivel(is)).`, orderId);
+  }
   const officialIdentifiers = extractMercadoLivreSaleIdentifiers(order);
   for (const payment of finance.payments as Row[]) {
     for (const [identifierType, value] of [["SOURCE_ID", payment.source_id], ["OPERATION_ID", payment.operation_id]] as const) {
@@ -129,6 +135,13 @@ export async function processMercadoLivrePaymentNotification(
       notification_topic: payload.topic ?? null,
       notification_action: payload.action ?? null,
       notification_payload: payload,
+      ...(reconciliation ? {
+        reconciliation: {
+          origin: reconciliation.origin,
+          order_activity_id: reconciliation.orderActivityId,
+          original_payment_activity_id: reconciliation.originalPaymentActivityId || null
+        }
+      } : {}),
       official_order_reference: {
         order_id: orderId,
         shipping_id: order.shipping?.id ?? order.shipping_id ?? null,
@@ -166,6 +179,7 @@ export async function processMercadoLivrePaymentNotification(
     predictedReleaseAt: targetPayment.money_release_status === "released" ? null : targetPayment.money_release_date || null,
     effectiveReleaseAt: finance.effective_release_at || null,
     saleId: persisted.data.sale_id || null,
+    paymentCount: Number(persisted.data.payment_count || 0),
     saleLinkStatus: persisted.data.sale_id ? "linked" : "pending",
     financeState: finance.state,
     persisted: true

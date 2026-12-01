@@ -117,6 +117,35 @@ test("partial sibling refresh persists observations but leaves the webhook pendi
   assert.equal(f.rpcCalls[0].args.p_allow_net_update, false);
 });
 
+test("Orders_v2 reconciliation rejects partial captures before any financial write", async () => {
+  const f = fixture({ finance: { ...finance([payment()]), order_payment_ids: ["1001", "1002"], state: "partial", errors: [{ payment_id: "1002", code: "payment_unavailable" }], commercial_net: null } });
+  await assert.rejects(processMercadoLivrePaymentNotification(
+    { user_id: "seller-ed", resource: "/collections/1001" }, account, "orders-reconciliation:order-1", f.deps as any, "9001",
+    { origin: "orders_v2_reconciliation", orderActivityId: "order-1", requireCompleteCapture: true }
+  ), /incompleta/i);
+  assert.equal(f.rpcCalls.length, 0);
+  assert.equal(f.writes.length, 0);
+});
+
+test("complete official captures for cancelled and refunded payments remain linkable", async () => {
+  const cancelled = payment({ id: "1001", status: "cancelled", transaction_amount: 0 });
+  const refunded = payment({ id: "1002", status: "refunded", transaction_amount_refunded: 89.99 });
+  const f = fixture({ finance: {
+    ...finance([cancelled, refunded]), state: "partial", errors: [], order_payment_ids: ["1001", "1002"], commercial_net: null
+  } });
+  const result = await processMercadoLivrePaymentNotification(
+    { user_id: "seller-ed", resource: "/collections/1001" }, account, "orders-reconciliation:order-1", f.deps as any, "9001",
+    { origin: "orders_v2_reconciliation", orderActivityId: "order-1", requireCompleteCapture: true }
+  );
+  assert.equal(result.persisted, true);
+  assert.equal(result.saleId, "sale-1");
+  assert.equal(f.rpcCalls.length, 1);
+  assert.deepEqual(f.rpcCalls[0].args.p_financial_capture.original_references.reconciliation, {
+    origin: "orders_v2_reconciliation", order_activity_id: "order-1", original_payment_activity_id: null
+  });
+  assert.equal(f.rpcCalls[0].args.p_financial_capture.original_references.notification_payload.resource, "/collections/1001");
+});
+
 test("API and persistence failures reject the webhook without fabricating completion", async () => {
   const failedApi = fixture();
   failedApi.deps.readPayment = async () => { throw new Error("Mercado Pago unavailable"); };

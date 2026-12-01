@@ -38,7 +38,14 @@ export function isDocumentationFile(file) {
 }
 
 export function buildWorkerFileSet(rootDir, entry = "scripts/marketplace-worker.ts") {
-  const result = new Set([normalizeFile(entry), "ecosystem.config.cjs", "scripts/register-server-only.cjs"]);
+  const result = new Set([
+    normalizeFile(entry),
+    "ecosystem.config.cjs",
+    "scripts/register-server-only.cjs",
+    "scripts/smart-worker-supervisor.mjs",
+    "scripts/smart-worker-command.mjs",
+    "scripts/smart-worker-update.mjs"
+  ]);
   const pending = [normalizeFile(entry)];
 
   while (pending.length) {

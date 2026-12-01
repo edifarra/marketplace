@@ -21,12 +21,53 @@ const conversationSyncIntervalMs = integerEnv(
   60 * 60_000
 );
 
+const MEMORY_LOG_INTERVAL_MS = 5 * 60_000;
+
+let memoryLogTimer: ReturnType<typeof setInterval> | null = null;
+
+function logMemoryUsage() {
+  const memory = process.memoryUsage();
+  const toMb = (bytes: number) =>
+    Math.round((bytes / 1024 / 1024) * 100) / 100;
+
+  log("worker_memory_usage", {
+    pid: process.pid,
+    rssMb: toMb(memory.rss),
+    heapUsedMb: toMb(memory.heapUsed),
+    heapTotalMb: toMb(memory.heapTotal),
+    externalMb: toMb(memory.external),
+    arrayBuffersMb: toMb(memory.arrayBuffers),
+    uptimeSeconds: Math.round(process.uptime())
+  });
+}
+
+function startMemoryTelemetry() {
+  if (memoryLogTimer !== null) return;
+
+  logMemoryUsage();
+
+  memoryLogTimer = setInterval(
+    logMemoryUsage,
+    MEMORY_LOG_INTERVAL_MS
+  );
+
+  memoryLogTimer.unref();
+}
+
+function stopMemoryTelemetry() {
+  if (memoryLogTimer === null) return;
+
+  clearInterval(memoryLogTimer);
+  memoryLogTimer = null;
+}
+
 let running = true;
 let wakeSleep: (() => void) | null = null;
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     running = false;
+    stopMemoryTelemetry();
     log("shutdown_requested", { signal });
     wakeSleep?.();
   });
@@ -46,6 +87,8 @@ export async function runMarketplaceWorker() {
     errorDelayMinMs,
     errorDelayMaxMs
   });
+
+  if (running) startMemoryTelemetry();
 
   while (running) {
     const startedAt = Date.now();
@@ -100,6 +143,7 @@ export async function runMarketplaceWorker() {
     }
   }
 
+  stopMemoryTelemetry();
   log("worker_stopped", { pid: process.pid });
 }
 
@@ -150,6 +194,7 @@ if (validateOnly) {
   });
 } else {
   runMarketplaceWorker().catch((error) => {
+    stopMemoryTelemetry();
     log("worker_fatal_error", { error: errorMessage(error) });
     process.exitCode = 1;
   });

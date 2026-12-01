@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyChanges } from "../scripts/smart-change-classifier.mjs";
+import { classifyChanges, buildWorkerFileSet } from "../scripts/smart-change-classifier.mjs";
 
 const workerFiles = new Set([
   "scripts/marketplace-worker.ts",
@@ -57,3 +57,27 @@ test("unrelated lib change affects frontend but not worker", () => {
 function pick(result) {
   return [result.frontend, result.worker, result.dependencies, result.migration];
 }
+
+
+test("worker infrastructure changes trigger worker deployment", () => {
+  const actualWorkerFiles = buildWorkerFileSet(process.cwd());
+
+  for (const file of [
+    "ecosystem.config.cjs",
+    "scripts/marketplace-worker.ts",
+    "scripts/register-server-only.cjs",
+    "scripts/smart-worker-supervisor.mjs",
+    "scripts/smart-worker-command.mjs",
+    "scripts/smart-worker-update.mjs"
+  ]) {
+    const result = classifyChanges([file], {
+      workerFiles: actualWorkerFiles
+    });
+
+    assert.deepEqual(
+      pick(result),
+      [false, true, false, false],
+      file
+    );
+  }
+});

@@ -1,18 +1,20 @@
 {
   "schemaVersion": 1,
-  "base": "2a8bd514bff19874eed55106f9cf985fce206804",
+  "base": "010d06804f59b76c63d3a8c2b32e1fbca6b8f5c3",
   "files": [
     ".smart-deploy-plan.json",
-    "app/api/vendas/[id]/etiqueta/route.ts",
-    "app/vendas/page.tsx",
-    "app/vendas/sales-grid.tsx",
-    "lib/inventory.ts",
-    "lib/mercado-livre-orders.ts",
-    "lib/mercado-livre-packages.ts",
-    "lib/mercado-livre-status.ts",
-    "tests/helpers/page-harness.ts",
-    "tests/inventory-sale-financial-persistence.test.ts",
-    "tests/mercado-livre-packages.test.ts"
+    "ecosystem.config.cjs",
+    "scripts/marketplace-worker.ts",
+    "scripts/smart-change-classifier.mjs",
+    "scripts/smart-reconcile.mjs",
+    "scripts/smart-worker-command.mjs",
+    "scripts/smart-worker-supervisor.mjs",
+    "tests/marketplace-worker-intervals.test.ts",
+    "tests/smart-change-classifier.test.mjs",
+    "tests/smart-reconcile.test.mjs",
+    "tests/smart-worker-memory.test.mjs",
+    "tests/smart-worker-supervisor.test.mjs",
+    "tests/smart-worker-update.test.mjs"
   ],
   "dependenciesChanged": false
 }

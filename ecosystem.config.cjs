@@ -5,9 +5,9 @@ module.exports = {
     {
       name: "marketplace-worker",
       cwd: __dirname,
-      script: "npm",
-      args: "run worker:marketplace",
-      interpreter: "none",
+      script: "scripts/marketplace-worker.ts",
+      interpreter: "/usr/bin/node",
+      node_args: "--require ./scripts/register-server-only.cjs --import tsx",
       instances: 1,
       exec_mode: "fork",
       autorestart: true,

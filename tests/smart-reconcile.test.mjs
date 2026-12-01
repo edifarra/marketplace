@@ -101,3 +101,120 @@ test('operational PM2 proof accepts the known process chain and rejects stale/mi
  assert.throws(()=>verifyWorker({...data,processes:[{...data.processes[0],startTicks:'bad'}]},target),/identity/);
  assert.throws(()=>verifyWorker({...data,processes:[...data.processes,...data.processes]},target),/exactly one effective/);
 });
+
+
+function directWorkerFixture() {
+  const now = Date.now();
+
+  return {
+    checkoutSha: target,
+    clean: true,
+    branch: 'main',
+    checkoutUpdatedAt: now - 3600000,
+    bootId: '14001a5f-a106-4083-b496-7904f4f7962d',
+    pm2: {
+      daemonPid: 795,
+      home: '/root/.pm2',
+      apps: [{
+        name: 'marketplace-worker',
+        id: 3,
+        pid: 826,
+        status: 'online',
+        mode: 'fork_mode',
+        execPath: '/opt/gestao-marketplace/scripts/marketplace-worker.ts',
+        cwd: '/opt/gestao-marketplace',
+        interpreter: '/usr/bin/node',
+        nodeArgs: [
+          '--require',
+          './scripts/register-server-only.cjs',
+          '--import',
+          'tsx'
+        ],
+        args: [],
+        startedAt: now - 1000000
+      }]
+    },
+    processes: [{
+      pid: 826,
+      ppid: 795,
+      startTicks: '899',
+      cwd: '/opt/gestao-marketplace',
+      exe: '/usr/bin/node',
+      workerEntry: true,
+      startedAt: now - 1000000,
+      ancestry: [826, 795]
+    }]
+  };
+}
+
+test('operational proof accepts direct Node worker supervised by PM2', () => {
+  const data = directWorkerFixture();
+  const result = verifyWorker(data, target);
+
+  assert.equal(result.level, 'operational');
+  assert.equal(result.pid, result.pm2Pid);
+  assert.equal(result.verified, true);
+});
+
+test('direct worker proof rejects mismatched effective PID', () => {
+  const data = directWorkerFixture();
+  data.processes[0].pid = 827;
+  data.processes[0].ancestry = [827, 826, 795];
+
+  assert.throws(() => verifyWorker(data, target));
+});
+
+test('direct worker proof rejects unexpected PM2 parent', () => {
+  const data = directWorkerFixture();
+  data.processes[0].ancestry = [826, 999];
+
+  assert.throws(() => verifyWorker(data, target));
+});
+
+test('direct worker proof rejects duplicate workers', () => {
+  const data = directWorkerFixture();
+
+  data.processes.push({
+    ...data.processes[0],
+    pid: 827,
+    ancestry: [827, 795]
+  });
+
+  assert.throws(() => verifyWorker(data, target));
+});
+
+test('direct worker proof rejects stale checkout and wrong configuration', () => {
+  for (const mutate of [
+    d => d.checkoutUpdatedAt = Date.now(),
+    d => d.checkoutSha = 'b'.repeat(40),
+    d => d.pm2.apps[0].interpreter = 'none',
+    d => d.pm2.apps[0].execPath = '/usr/bin/npm',
+    d => d.pm2.apps[0].status = 'stopped',
+    d => d.pm2.apps[0].args = ['unexpected'],
+    d => d.processes[0].workerEntry = false
+  ]) {
+    const data = directWorkerFixture();
+    mutate(data);
+
+    assert.throws(() => verifyWorker(data, target));
+  }
+});
+
+
+test('direct worker proof rejects missing or incorrect Node loader arguments', () => {
+  for (const args of [
+    undefined,
+    [],
+    ['--import', 'tsx'],
+    ['--require', './unexpected.cjs', '--import', 'tsx'],
+    ['--require', './scripts/register-server-only.cjs'],
+    ['--require', './scripts/register-server-only.cjs',
+      '--import', 'tsx', '--inspect']
+  ]) {
+    const data = directWorkerFixture();
+
+    data.pm2.apps[0].nodeArgs = args;
+
+    assert.throws(() => verifyWorker(data, target));
+  }
+});

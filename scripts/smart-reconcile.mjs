@@ -106,10 +106,34 @@ export function verifyWorker(data, target) {
   proof(data.pm2 && data.pm2.daemonPid > 1 && data.pm2.home === '/root/.pm2', 'Expected root PM2 daemon unavailable.');
   proof(Array.isArray(data.pm2.apps) && data.pm2.apps.length === 1, 'Expected exactly one PM2 worker.');
   const app = data.pm2.apps[0];
-  proof(app.name === 'marketplace-worker' && app.id === 0 && app.status === 'online' && app.mode === 'fork_mode' &&
-    app.execPath === '/usr/bin/npm' && app.cwd === '/opt/gestao-marketplace' && app.interpreter === 'none' &&
-    JSON.stringify(app.args) === JSON.stringify(['run','worker:marketplace']) && Number.isInteger(app.pid) && app.pid > 1,
+
+  const legacyArchitecture =
+    app.execPath === '/usr/bin/npm' &&
+    app.interpreter === 'none' &&
+    JSON.stringify(app.args) ===
+      JSON.stringify(['run', 'worker:marketplace']);
+
+  const directArchitecture =
+    app.execPath === '/opt/gestao-marketplace/scripts/marketplace-worker.ts' &&
+    app.interpreter === '/usr/bin/node' &&
+    JSON.stringify(app.nodeArgs) === JSON.stringify([
+      '--require',
+      './scripts/register-server-only.cjs',
+      '--import',
+      'tsx'
+    ]) &&
+    (app.args == null ||
+      (Array.isArray(app.args) && app.args.length === 0));
+
+  proof(app.name === 'marketplace-worker' &&
+    Number.isInteger(app.id) && app.id >= 0 &&
+    app.status === 'online' &&
+    app.mode === 'fork_mode' &&
+    app.cwd === '/opt/gestao-marketplace' &&
+    Number.isInteger(app.pid) && app.pid > 1 &&
+    (legacyArchitecture || directArchitecture),
     'PM2 worker configuration differs.');
+
   proof(Array.isArray(data.processes) && data.processes.length > 0, 'No live Node worker candidates.');
   const candidates = data.processes;
   const effective = candidates.filter(p =>
@@ -124,10 +148,25 @@ export function verifyWorker(data, target) {
   proof(Number.isInteger(p.pid) && p.pid > 1 && /^\d+$/.test(p.startTicks) &&
     p.cwd === '/opt/gestao-marketplace' && p.exe === '/usr/bin/node' && p.workerEntry === true,
     'Node process identity/entry/cwd not proven.');
-  proof(Array.isArray(p.ancestry) && p.ancestry.length >= 3 && p.ancestry[0] === p.pid &&
-    p.ancestry[1] !== p.pid && p.ancestry.includes(app.pid) && p.ancestry.at(-1) === data.pm2.daemonPid &&
-    p.ancestry.indexOf(app.pid) < p.ancestry.length - 1,
-    'Worker is not a descendant of the expected PM2-managed npm process.');
+  if (legacyArchitecture) {
+    proof(Array.isArray(p.ancestry) &&
+      p.ancestry.length >= 3 &&
+      p.ancestry[0] === p.pid &&
+      p.pid !== app.pid &&
+      p.ancestry[1] !== p.pid &&
+      p.ancestry.includes(app.pid) &&
+      p.ancestry.at(-1) === data.pm2.daemonPid &&
+      p.ancestry.indexOf(app.pid) < p.ancestry.length - 1,
+      'Worker is not a descendant of the expected PM2-managed npm process.');
+  } else {
+    proof(p.pid === app.pid &&
+      Array.isArray(p.ancestry) &&
+      p.ancestry.length === 2 &&
+      p.ancestry[0] === app.pid &&
+      p.ancestry[1] === data.pm2.daemonPid,
+      'Direct Node worker identity or PM2 parent differs.');
+  }
+
   proof(Number.isFinite(p.startedAt) && p.startedAt > data.checkoutUpdatedAt &&
     Math.abs(p.startedAt - app.startedAt) < 120_000,
     'Git checkout was not verifiably updated before the worker started.');
@@ -147,14 +186,18 @@ const daemon=procIds.filter(id=>{try{return cmdline(id).join(' ').includes('PM2 
 if(daemon.length!==1)throw Error('Expected exactly one root PM2 daemon');
 const daemonPid=Number(daemon[0]);
 const pm=JSON.parse(call('pm2',['jlist'],{env:{...process.env,PM2_HOME:'/root/.pm2'}}));
-const apps=pm.filter(p=>p.name==='marketplace-worker').map(p=>({name:p.name,id:p.pm_id,pid:p.pid,status:p.pm2_env?.status,mode:p.pm2_env?.exec_mode,execPath:p.pm2_env?.pm_exec_path,cwd:p.pm2_env?.pm_cwd,args:p.pm2_env?.args,interpreter:p.pm2_env?.exec_interpreter,startedAt:p.pm2_env?.pm_uptime}));
+const apps=pm.filter(p=>p.name==='marketplace-worker').map(p=>({name:p.name,id:p.pm_id,pid:p.pid,status:p.pm2_env?.status,mode:p.pm2_env?.exec_mode,execPath:p.pm2_env?.pm_exec_path,cwd:p.pm2_env?.pm_cwd,args:p.pm2_env?.args,interpreter:p.pm2_env?.exec_interpreter,nodeArgs:p.pm2_env?.node_args,startedAt:p.pm2_env?.pm_uptime}));
 if(apps.length!==1)throw Error('Unexpected PM2 worker count');
 const btime=Number(fs.readFileSync('/proc/stat','utf8').match(/^btime (\d+)$/m)?.[1]);
 const tickRate=Number(call('getconf',['CLK_TCK']));
 if(!Number.isFinite(btime)||!Number.isFinite(tickRate)||tickRate<=0)throw Error('Kernel clock unavailable');
 const processes=[];
 for(const id of procIds){let args;try{args=cmdline(id);}catch(e){if(['ENOENT','ESRCH'].includes(e.code))continue;throw e;}
- if(!args.some(x=>x==='scripts/marketplace-worker.ts'||x===root+'/scripts/marketplace-worker.ts'))continue;
+ if(!args.some(x=>
+   x==='scripts/marketplace-worker.ts' ||
+   x===root+'/scripts/marketplace-worker.ts' ||
+   x==='node '+root+'/scripts/marketplace-worker.ts'
+ ))continue;
  const proc='/proc/'+id,exe=fs.readlinkSync(proc+'/exe'),cwd=fs.readlinkSync(proc+'/cwd');
  if(exe!=='/usr/bin/node')continue;
  const first=stat(id),ancestry=[Number(id)];let parent=first.ppid;

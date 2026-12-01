@@ -89,6 +89,18 @@ test("links by official identifiers, but shared identifiers remain ambiguous", a
   } finally { await db.close(); }
 });
 
+test("Payment persistence after Orders_v2 saw no pending rows still links through the official ORDER_ID", async () => {
+  const db = await setup();
+  const raceSale = "77777777-7777-4777-8777-777777777777";
+  try {
+    assert.equal((await db.query("select count(*)::int n from marketplace_payment_finance where account_id=$1 and order_id_official='race-order' and sale_id is null", [account])).rows[0].n, 0);
+    await db.query("insert into venda(id,marketplace,order_id,raw_data,valor_liquido) values($1,'mercado_livre','race-order',$2::jsonb,0)", [raceSale, JSON.stringify({ marketplace_account_id: account })]);
+    const result = await persist(db, { orderId: "race-order", payments: [observation("payment-race-order")] });
+    assert.equal(result.sale_id, raceSale);
+    assert.equal((await db.query("select sale_id from marketplace_payment_finance where account_id=$1 and payment_id='payment-race-order'", [account])).rows[0].sale_id, raceSale);
+  } finally { await db.close(); }
+});
+
 test("multiple payments and duplicate webhook deliveries are idempotent; later divergence preserves history", async () => {
   const db = await setup();
   try {

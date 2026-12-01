@@ -74,3 +74,64 @@ function mercadoLivreMessageDate(message: Record<string, any>) {
   return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
 }
 function stringOrNull(value: unknown) { const text = String(value || "").trim(); return text || null; }
+
+export type MercadoLivrePostSaleOwnership =
+  | "seller"
+  | "foreign_seller"
+  | "unknown"
+  | "conflict";
+
+export function classifyMercadoLivrePostSaleOwnership(
+  payload: Record<string, any>,
+  accountSellerId: string
+): MercadoLivrePostSaleOwnership {
+  const expected = String(accountSellerId || "").trim();
+  if (!expected) return "unknown";
+
+  const sellers = new Set<string>();
+
+  const addSeller = (value: unknown) => {
+    if (typeof value !== "string" && typeof value !== "number") return;
+    if (typeof value === "number" && !Number.isSafeInteger(value)) return;
+    const id = String(value).trim();
+    if (/^\d+$/.test(id)) sellers.add(id);
+  };
+
+  const addPath = (value: unknown) => {
+    const path = String(value ?? "").trim();
+    if (path) {
+      addSeller(parseMercadoLivreConversationPath(path.split(/[?#]/, 1)[0]).sellerId);
+    }
+  };
+
+  const inspect = (row: Record<string, any>) => {
+    addSeller(row.seller_id);
+    addPath(row.conversation_status?.path);
+    addPath(row.conversation_path);
+
+    const resources = Array.isArray(row.message_resources)
+      ? row.message_resources
+      : [];
+
+    for (const resource of resources) {
+      if (String(resource?.name || "").toLowerCase() === "sellers") {
+        addSeller(resource.id);
+      }
+    }
+  };
+
+  inspect(payload);
+
+  if (Array.isArray(payload.messages)) {
+    for (const message of payload.messages) {
+      if (message && typeof message === "object") {
+        inspect(message);
+      }
+    }
+  }
+
+  if (!sellers.size) return "unknown";
+  if (sellers.size > 1) return "conflict";
+
+  return sellers.has(expected) ? "seller" : "foreign_seller";
+}

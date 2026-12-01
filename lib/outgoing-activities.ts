@@ -9,7 +9,7 @@ import { createTinyProduct, deactivateTinyProductById, findTinyProductId, getTin
 import { htmlToPlainText } from "./html-to-plain-text";
 import { buildMercadoLivreStockRequests, buildMercadoLivreVariationStockPayload, shouldReactivateMercadoLivreListing } from "./marketplace-stock-payloads";
 import { executeShopeeConversationAction } from "./shopee-chat-management";
-import { executeConversationReply, markConversationReplyError } from "./marketplace-conversations";
+import { executeConversationReply, markConversationReplyError, markConversationReplyOwnershipError, MercadoLivrePostSaleOwnershipError } from "./marketplace-conversations";
 import { executeMarketplaceClaimActivity } from "./marketplace-claim-service";
 import { ClaimError } from "./marketplace-claim-domain";
 import { normalizeMercadoLivrePackageAttributes } from "./effective-product";
@@ -145,6 +145,35 @@ export async function processOutgoingActivities(limit = 10) {
         continue;
       }
       if (["answer_send", "question_answer"].includes(String(activity.activity_type))) {
+        if (error instanceof MercadoLivrePostSaleOwnershipError) {
+          await db.from("outgoing_marketplace_activities").update({
+            status: "error",
+            processing_error: message,
+            processed_at: new Date().toISOString(),
+            processing_started_at: null,
+            updated_at: new Date().toISOString()
+          }).eq("id", activity.id).throwOnError();
+
+          try {
+            await markConversationReplyOwnershipError(activity);
+          } catch (draftError) {
+            console.error("[marketplace-worker] ML ownership reply draft update failed", {
+              activityId: activity.id,
+              reason: error.reason
+            });
+          }
+
+          await history(String(activity.id), Number(activity.attempt_count),
+            "confirmation", "error", {
+              error: message,
+              reason: error.reason,
+              retryable: false
+            });
+
+          results.push({ id: activity.id, ok: false, error: message });
+          continue;
+        }
+
         await markConversationReplyError(activity, message);
         if (isNonRetryableConversationError(message)) {
           await db.from("outgoing_marketplace_activities").update({ status: "error", processing_error: message,

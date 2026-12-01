@@ -1,6 +1,8 @@
 import { loadEnvConfig } from "@next/env";
 import fs from "node:fs";
 import { supabaseAdmin } from "../lib/supabase-admin";
+import { getActiveMercadoLivreAccounts } from "../lib/mercado-livre";
+import { classifyMercadoLivrePostSaleOwnership } from "../lib/mercado-livre-post-sale";
 import { linkMercadoLivreConversationOrder, localMercadoLivreOrderForPack } from "../lib/mercado-livre-pack-resolution";
 
 loadEnvConfig(process.cwd());
@@ -12,19 +14,63 @@ async function main() {
   // Reserve the report before any mutation; append each outcome immediately.
   fs.writeFileSync(reportPath, JSON.stringify({ startedAt: new Date().toISOString(), apply }) + "\n", { flag: "wx" });
   const db = supabaseAdmin();
+
+  const accounts = new Map(
+    (await getActiveMercadoLivreAccounts()).map(account => [
+      account.id,
+      String(account.seller_id || account.account_id || "")
+    ])
+  );
+
+  let ignored = 0;
   let cursor = "";
   let checked = 0;
   let unique = 0;
   while (true) {
-    let query = db.from("marketplace_conversations").select("id,marketplace_account_id,pack_id")
+    let query = db.from("marketplace_conversations").select("id,marketplace_account_id,pack_id,seller_id,conversation_path,raw_data")
       .eq("marketplace", "mercado_livre").eq("conversation_type", "post_sale")
       .is("order_id", null).not("pack_id", "is", null).order("id").limit(100);
     if (cursor) query = query.gt("id", cursor);
     const { data } = await query.throwOnError();
     if (!data?.length) break;
     for (const conversation of data) {
+      const sellerId = accounts.get(conversation.marketplace_account_id);
+      const raw = conversation.raw_data || {};
+
+      const ownership = classifyMercadoLivrePostSaleOwnership({
+        messages: [
+          raw,
+          ...(Array.isArray(raw.messages) ? raw.messages : []),
+          {
+            seller_id: conversation.seller_id,
+            conversation_path: conversation.conversation_path
+          }
+        ]
+      }, sellerId || "");
+
+      const identity = {
+        id: conversation.id,
+        marketplace_account_id: conversation.marketplace_account_id,
+        pack_id: conversation.pack_id
+      };
+
+      if (!sellerId || ownership === "foreign_seller" || ownership === "conflict") {
+        fs.appendFileSync(reportPath, JSON.stringify({
+          phase: "ignored",
+          at: new Date().toISOString(),
+          ...identity,
+          ownership,
+          reason: !sellerId ? "account_unavailable" : ownership,
+          applied: false
+        }) + "\n");
+
+        ignored += 1;
+        checked += 1;
+        continue;
+      }
+
       const local = await localMercadoLivreOrderForPack(db, conversation.marketplace_account_id, conversation.pack_id);
-      const entry = { at: new Date().toISOString(), ...conversation, before: null, ...local };
+      const entry = { at: new Date().toISOString(), ...identity, ownership, before: null, ...local };
       fs.appendFileSync(reportPath, JSON.stringify({ phase: "validated", ...entry }) + "\n");
       let applied = false;
       if (apply && local.orderId) {
@@ -37,7 +83,7 @@ async function main() {
     }
     cursor = data.at(-1)!.id;
   }
-  console.log(JSON.stringify({ apply, checked, unique, reportPath }));
+  console.log(JSON.stringify({ apply, checked, unique, ignored, reportPath }));
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

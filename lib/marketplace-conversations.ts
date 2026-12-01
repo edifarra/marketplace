@@ -16,7 +16,7 @@ import {
   getMercadoLivreUnreadPostSaleMessages,
   sendMercadoLivrePostSaleMessage
 } from "./mercado-livre";
-import { canonicalMercadoLivreConversationId, MLB_MESSAGING_AGENT_ID, normalizeMercadoLivrePostSale, parseMercadoLivreConversationPath } from "./mercado-livre-post-sale";
+import { canonicalMercadoLivreConversationId, classifyMercadoLivrePostSaleOwnership, MLB_MESSAGING_AGENT_ID, normalizeMercadoLivrePostSale, parseMercadoLivreConversationPath } from "./mercado-livre-post-sale";
 import { mercadoLivrePostSaleRevision, mercadoLivreQuestionRevision } from "./mercado-livre-conversation-reconciliation";
 import { reconcilePendingMercadoLivreQuestions, PendingMercadoLivreQuestion } from "./mercado-livre-question-reconciliation";
 import { getActiveShopeeAccounts, getValidShopeeAccessToken, ShopeeAccountConfig } from "./shopee";
@@ -156,7 +156,9 @@ export async function syncMarketplaceConversationsSafetyNet() {
 }
 
 export async function reconcileMercadoLivrePostSaleConversationPath(account: Account, path: string) {
+  assertMercadoLivrePostSaleOwnership({ conversation_path: path }, account);
   const remote = await getMercadoLivrePostSaleConversation(path, account as any);
+  assertMercadoLivrePostSaleOwnership(remote, account, { conversation_path: path });
   return resolveAndPersistMercadoLivrePostSale(remote, account, undefined, true);
 }
 
@@ -173,8 +175,17 @@ export async function processMercadoLivreConversationNotification(activity: Reco
   }
   if (String(payload.topic) === "messages") {
     const remote = resource ? await getMercadoLivrePostSaleMessage(resource, account as any) : payload;
-    const conversation = await resolveAndPersistMercadoLivrePostSale(remote, account);
-    return { description: "Nova mensagem.", conversationId: conversation.id };
+    try {
+      const conversation = await resolveAndPersistMercadoLivrePostSale(remote, account);
+      return { description: "Nova mensagem.", conversationId: conversation.id };
+    } catch (error) {
+      if (!(error instanceof MercadoLivrePostSaleOwnershipError) || error.reason !== "foreign_seller") throw error;
+      return {
+        description: "Mensagem ignorada: vendedor diferente da conta.",
+        ignored: true,
+        reason: error.reason
+      };
+    }
   }
   return null;
 }
@@ -207,6 +218,12 @@ export async function queueConversationReply(conversationId: string, text: strin
   const conversationResult = await db.from("marketplace_conversations").select("*").eq("id", conversationId).single().throwOnError();
   const conversation = conversationResult.data;
   assertChatReplyChannel(conversation);
+
+  if (conversation.marketplace === "mercado_livre" && conversation.conversation_type === "post_sale") {
+    const account = await getMercadoLivreAccountById(conversation.marketplace_account_id);
+    assertMercadoLivrePostSaleOwnership(conversation.raw_data || {}, account, conversation);
+  }
+
   const validation = validateMarketplaceReply(cleanText, conversation);
   if (validation.blocked.length) throw new Error(validation.blocked.join(" "));
   if (!conversation.requires_response && conversation.conversation_type === "question") throw new Error("Esta pergunta não está mais disponível para resposta.");
@@ -259,8 +276,9 @@ export async function executeConversationReply(activity: Record<string, any>) {
         throw error;
       }
     } else {
+      assertMercadoLivrePostSaleOwnership(conversation.raw_data || {}, account, conversation);
       const packId = String(conversation.pack_id || conversation.order_id || "");
-      const sellerId = String(conversation.seller_id || account.seller_id || account.account_id || "");
+      const sellerId = String(account.seller_id || account.account_id || "");
       const recipientId = resolveReplyRecipient(conversation, sellerId);
       if (!packId || !sellerId || !recipientId) throw new Error("Conversa pós-compra sem pack, seller ou destinatário inequívoco para resposta.");
       const reconciled = await reconcileMercadoLivrePostSaleReply(conversation, account, text, requested.draftId, requested.requestedAt);
@@ -296,6 +314,20 @@ export async function executeConversationReply(activity: Record<string, any>) {
     }
     throw error;
   }
+}
+
+export async function markConversationReplyOwnershipError(activity: Record<string, any>) {
+  const conversationId = String(activity.requested_data?.conversationId || activity.source_id || "");
+  const draftId = String(activity.requested_data?.draftId || "");
+
+  if (!conversationId || !draftId || !draftId.startsWith("draft:")) return;
+
+  await supabaseAdmin().from("marketplace_conversation_messages")
+    .update({ status: "error" })
+    .eq("conversation_id", conversationId)
+    .eq("external_message_id", draftId)
+    .eq("status", "queued")
+    .throwOnError();
 }
 
 export async function markConversationReplyError(activity: Record<string, any>, message: string) {
@@ -393,7 +425,44 @@ async function persistMercadoLivreQuestion(question: Record<string, any>, accoun
   return conversation;
 }
 
+export class MercadoLivrePostSaleOwnershipError extends Error {
+  constructor(readonly reason: "foreign_seller" | "conflict") {
+    super(`Mercado Livre post-sale ownership: ${reason}`);
+    this.name = "MercadoLivrePostSaleOwnershipError";
+  }
+}
+
+function assertMercadoLivrePostSaleOwnership(
+  remote: Record<string, any>,
+  account: Account,
+  context: Record<string, any> = {}
+) {
+  const sellerId = String(account.seller_id || account.account_id || "");
+
+  const evidence = {
+    messages: [
+      remote,
+      ...(Array.isArray(remote.messages) ? remote.messages : []),
+      {
+        seller_id: context.seller_id,
+        conversation_path: context.conversation_path
+      },
+      {
+        seller_id: context.sellerId,
+        conversation_path: context.conversationPath
+      }
+    ]
+  };
+
+  const ownership = classifyMercadoLivrePostSaleOwnership(evidence, sellerId);
+
+  if (ownership === "foreign_seller" || ownership === "conflict") {
+    throw new MercadoLivrePostSaleOwnershipError(ownership);
+  }
+}
+
 export async function persistMercadoLivrePostSale(remote: Record<string, any>, account: Account, context: Record<string, any> = {}, cache?: ReconciliationRoundCache) {
+  assertMercadoLivrePostSaleOwnership(remote, account, context);
   const db = supabaseAdmin();
   const sellerId = String(context.sellerId || account.seller_id || account.account_id || "");
   const messages = normalizeMercadoLivrePostSale(remote, sellerId, account.id).sort((a, b) => a.sentAt.localeCompare(b.sentAt));
@@ -436,6 +505,7 @@ export async function persistMercadoLivrePostSale(remote: Record<string, any>, a
 }
 
 async function resolveAndPersistMercadoLivrePostSale(remote: Record<string, any>, account: Account, cache?: ReconciliationRoundCache, conversationLoaded = false) {
+  assertMercadoLivrePostSaleOwnership(remote, account);
   const sellerId = String(account.seller_id || account.account_id || "");
   let normalized = normalizeMercadoLivrePostSale(remote, sellerId, account.id);
   if (!normalized.length) throw new Error("Detalhe da mensagem pós-compra não retornou message_id.");
@@ -445,6 +515,7 @@ async function resolveAndPersistMercadoLivrePostSale(remote: Record<string, any>
   let conversationPath = seed.conversationPath;
   if (orderId && !packId) {
     const order = await getMercadoLivreOrder(orderId, account as any);
+    assertMercadoLivrePostSaleOwnership({ seller_id: order.seller?.id }, account);
     packId = String(order.pack_id || orderId);
   }
   if (packId && !orderId) {
@@ -461,6 +532,7 @@ async function resolveAndPersistMercadoLivrePostSale(remote: Record<string, any>
   if (!conversationPath && packId && resolvedSeller) conversationPath = `/packs/${packId}/sellers/${resolvedSeller}`;
   if (conversationPath && !conversationLoaded) {
     const conversation = await getMercadoLivrePostSaleConversation(conversationPath, account as any);
+    assertMercadoLivrePostSaleOwnership(conversation, account);
     const detailed = normalizeMercadoLivrePostSale(conversation, sellerId, account.id);
     if (detailed.length) { remote = conversation; normalized = detailed; }
   }
@@ -474,9 +546,24 @@ async function syncMercadoLivreUnreadPostSale(account: Account) {
   for (const item of results) {
     const path = String(item.resource || item.path || "");
     if (!path) continue;
-    const remote = await getMercadoLivrePostSaleConversation(path, account as any);
-    await resolveAndPersistMercadoLivrePostSale(remote, account, undefined, true);
-    count += 1;
+    try {
+      assertMercadoLivrePostSaleOwnership({ conversation_path: path }, account);
+      const remote = await getMercadoLivrePostSaleConversation(path, account as any);
+      assertMercadoLivrePostSaleOwnership(remote, account, { conversation_path: path });
+      await resolveAndPersistMercadoLivrePostSale(remote, account, undefined, true);
+      count += 1;
+    } catch (error) {
+      if (!(error instanceof MercadoLivrePostSaleOwnershipError)) throw error;
+      if (error.reason === "conflict") {
+        console.warn("[marketplace-worker] ML post-sale ownership conflict", {
+          accountId: account.id,
+          reason: error.reason
+        });
+      }
+      console.info("[marketplace-worker] ML post-sale conversation ignored", {
+        accountId: account.id, reason: error.reason
+      });
+    }
   }
   return count;
 }
@@ -536,16 +623,74 @@ async function syncMercadoLivreAccountIncremental(account: Account, cache: Recon
     const path = String(item.resource || item.path || "");
     if (!path || checkedPaths.has(path)) continue;
     checkedPaths.add(path);
-    const remote = await getMercadoLivrePostSaleConversation(path, account as any);
-    const persisted = await resolveAndPersistMercadoLivrePostSale(remote, account, cache, true);
-    mergeReconciliationStats(reconciliation, persisted.reconciliationStats);
-    changedPostSale += 1;
+    try {
+      assertMercadoLivrePostSaleOwnership({ conversation_path: path }, account);
+      const remote = await getMercadoLivrePostSaleConversation(path, account as any);
+      assertMercadoLivrePostSaleOwnership(remote, account, { conversation_path: path });
+      const persisted = await resolveAndPersistMercadoLivrePostSale(remote, account, cache, true);
+      mergeReconciliationStats(reconciliation, persisted.reconciliationStats);
+      changedPostSale += 1;
+    } catch (error) {
+      if (!(error instanceof MercadoLivrePostSaleOwnershipError)) throw error;
+      if (error.reason === "conflict") {
+        console.warn("[marketplace-worker] ML post-sale ownership conflict", {
+          accountId: account.id,
+          reason: error.reason
+        });
+      }
+      console.info("[marketplace-worker] ML incremental post-sale conversation ignored", {
+        accountId: account.id, reason: error.reason
+      });
+    }
   }
 
   const pendingPostSale = await pendingMarketplaceReconciliationRows("mercado_livre", account.id, "post_sale", 5);
   let checkedPostSale = 0;
   for (const conversation of pendingPostSale) {
-    if (!conversation.order_id && conversation.pack_id) {
+    try {
+      assertMercadoLivrePostSaleOwnership(conversation.raw_data || {}, account, conversation);
+    } catch (error) {
+      if (!(error instanceof MercadoLivrePostSaleOwnershipError)) throw error;
+      if (error.reason === "conflict") {
+        console.warn("[marketplace-worker] ML post-sale ownership conflict", {
+          accountId: account.id,
+          reason: error.reason
+        });
+      }
+      console.info("[marketplace-worker] ML historical post-sale conversation ignored", {
+        accountId: account.id, conversationId: conversation.id, reason: error.reason
+      });
+      await markMercadoLivreConversationReconciled(String(conversation.id));
+      continue;
+    }
+
+    const path = String(conversation.conversation_path || (conversation.pack_id && conversation.seller_id ? `/packs/${conversation.pack_id}/sellers/${conversation.seller_id}` : ""));
+
+    let remote: Record<string, any> | null = null;
+
+    if (path && !checkedPaths.has(path)) {
+      remote = await getMercadoLivrePostSaleConversation(path, account as any);
+
+      try {
+        assertMercadoLivrePostSaleOwnership(remote, account, conversation);
+        assertMercadoLivrePostSaleOwnership(remote, account, { conversation_path: path });
+      } catch (error) {
+        if (!(error instanceof MercadoLivrePostSaleOwnershipError)) throw error;
+      if (error.reason === "conflict") {
+        console.warn("[marketplace-worker] ML post-sale ownership conflict", {
+          accountId: account.id,
+          reason: error.reason
+        });
+      }
+        console.info("[marketplace-worker] ML historical remote conversation ignored", {
+          accountId: account.id, conversationId: conversation.id, reason: error.reason
+        });
+        await markMercadoLivreConversationReconciled(String(conversation.id));
+        continue;
+      }
+    }
+
+    if (!conversation.order_id && conversation.pack_id && (!path || remote)) {
       const local = await localMercadoLivreOrderForPack(supabaseAdmin(), account.id, String(conversation.pack_id));
       if (local.orderId) {
         const linked = await linkMercadoLivreConversationOrder(supabaseAdmin(), {
@@ -557,9 +702,8 @@ async function syncMercadoLivreAccountIncremental(account: Account, cache: Recon
         }
       }
     }
-    const path = String(conversation.conversation_path || (conversation.pack_id && conversation.seller_id ? `/packs/${conversation.pack_id}/sellers/${conversation.seller_id}` : ""));
-    if (path && !checkedPaths.has(path)) {
-      const remote = await getMercadoLivrePostSaleConversation(path, account as any);
+
+    if (remote) {
       if (await mercadoLivrePostSaleNeedsPersistence(conversation, remote, sellerId)) {
         const persisted = await persistMercadoLivrePostSale(remote, account, conversation, cache);
         mergeReconciliationStats(reconciliation, persisted.reconciliationStats);
@@ -677,7 +821,10 @@ async function reconcileMercadoLivrePostSaleReply(conversation: Record<string, a
   const path = String(conversation.conversation_path || (conversation.pack_id && conversation.seller_id ? `/packs/${conversation.pack_id}/sellers/${conversation.seller_id}` : ""));
   if (!path) return null;
   try {
+    assertMercadoLivrePostSaleOwnership(conversation.raw_data || {}, account, conversation);
     const remote = await getMercadoLivrePostSaleConversation(path, account as any);
+    assertMercadoLivrePostSaleOwnership(remote, account, conversation);
+    assertMercadoLivrePostSaleOwnership(remote, account, { conversation_path: path });
     const since = new Date(String(requestedAt || 0)).getTime() - 60_000;
     const match = normalizeMercadoLivrePostSale(remote, String(conversation.seller_id || account.seller_id || account.account_id || ""), account.id)
       .find(message => message.direction === "outgoing" && message.text === text && new Date(message.sentAt).getTime() >= since);
@@ -685,7 +832,10 @@ async function reconcileMercadoLivrePostSaleReply(conversation: Record<string, a
     await persistMercadoLivrePostSale(remote, account, conversation);
     await finalizeConversationReply({ conversationId: conversation.id, draftId, remoteId: match.messageId, text: match.text, sentAt: match.sentAt, remote: match.raw });
     return { conversationId: conversation.id, messageId: match.messageId, status: "sent", marketplace: "mercado_livre", reconciled: true };
-  } catch { return null; }
+  } catch (error) {
+    if (error instanceof MercadoLivrePostSaleOwnershipError) throw error;
+    return null;
+  }
 }
 
 async function syncShopeeConversationList(account: ShopeeAccountConfig) {

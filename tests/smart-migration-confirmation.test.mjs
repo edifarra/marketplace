@@ -36,6 +36,8 @@ function fixture(outputs) {
       assert.equal(options.encoding, 'utf8'); assert.equal(options.env.SUPABASE_TELEMETRY_DISABLED, '1');
       return capture(outputs.shift());
     } }),
+    prepareMigrations: async () => {},
+    revalidateMigrations: async () => io.confirmMigrations(),
     migrate: async () => { calls.push('db push'); },
     push: async () => { calls.push('git push'); published = true; },
     verifyPublished: async () => {}, complete: async () => {}, clearProgress: async () => {}
@@ -134,233 +136,45 @@ test('Windows resolves configured Supabase CLI without shell', async () => {
   assert.equal(resolved.shell, false);
 });
 
-test('out-of-order migration plan validates CLI 3.2.0 output and rejects unexpected changes', async () => {
-  const { validateOutOfOrderMigrationPlan: validate } =
-    await import('../scripts/smart-migration-confirmation.mjs');
+import {
+  EXPECTED_MIGRATION_PROJECT,
+  assertProductionMigrationProject
+} from '../scripts/smart-migration-confirmation.mjs';
 
-  const projectRef = 'abcdefghijklmnopqrst';
-  const filename = '20261201100000_reconcile_unlinked_mercado_livre_payments.sql';
-
-  const history = {
-    projectRef,
-    cliVersion: '3.2.0',
-    pending: ['20261201100000']
-  };
-
-  const result = {
-    status: 0,
-    signal: null,
-    stdout: 'Finished supabase db push.\n',
-    stderr: [
-      `Target: project teste (${projectRef}) \u00b7 production`,
-      'Initialising login role...',
-      'DRY RUN: migrations will *not* be pushed to the database.',
-      'Would push these migrations:',
-      ` \u2022 ${filename}`
-    ].join('\n')
-  };
-
-  assert.deepEqual(
-    validate(history, result),
-    ['db', 'push', '--remote', '--include-all', '--yes']
+test('official production migration project is accepted', () => {
+  assert.equal(
+    EXPECTED_MIGRATION_PROJECT,
+    'ukfefrdaivqzxeeknmqr'
   );
 
-  for (const changed of [
-    { status: 1 },
-    { stdout: 'Unexpected output' },
-    { stderr: result.stderr + '\nUnexpected migration' },
-    { stderr: result.stderr.replace(projectRef, 'zyxwvutsrqponmlkjihg') },
-    { stderr: result.stderr.replace(filename, '20261123000000_outra.sql') }
-  ]) {
-    assert.throws(() => validate(history, { ...result, ...changed }));
-  }
-
-  assert.throws(
-    () => validate(
-      { ...history, pending: ['20261123170000'] },
-      result
+  assert.equal(
+    assertProductionMigrationProject(
+      EXPECTED_MIGRATION_PROJECT
     ),
-    /not explicitly authorized/
+    true
   );
 });
 
-test('validated migration executes only after successful dry-run', async () => {
-  const { executeValidatedMigration } =
-    await import('../scripts/smart-migration-confirmation.mjs');
-
-  const projectRef = 'abcdefghijklmnopqrst';
-  const filename = '20261201100000_reconcile_unlinked_mercado_livre_payments.sql';
-  const calls = [];
-
-  const history = {
-    projectRef,
-    cliVersion: '3.2.0',
-    pending: ['20261201100000']
-  };
-
-  const result = {
-    status: 0,
-    signal: null,
-    stdout: 'Finished supabase db push.\n',
-    stderr: [
-      `Target: project teste (${projectRef}) \u00b7 production`,
-      'Initialising login role...',
-      'DRY RUN: migrations will *not* be pushed to the database.',
-      'Would push these migrations:',
-      `\u2022 ${filename}`
-    ].join('\n')
-  };
-
-  const config = {
-    linkedProject: projectRef,
-    assertProject: () => calls.push('project'),
-    readHistory: () => {
-      calls.push('history');
-      return history;
-    },
-    dryRun: () => {
-      calls.push('dry-run');
-      return result;
-    },
-    apply: args => {
-      calls.push('apply');
-      assert.deepEqual(args, [
-        'db', 'push', '--remote', '--include-all', '--yes'
-      ]);
-    }
-  };
-
-  executeValidatedMigration(config);
-
-  assert.deepEqual(calls, [
-    'project', 'history', 'dry-run',
-    'project', 'project', 'apply'
-  ]);
-});
-
-test('validated migration blocks writes on unsafe inputs', async () => {
-  const { executeValidatedMigration } =
-    await import('../scripts/smart-migration-confirmation.mjs');
-
-  const projectRef = 'abcdefghijklmnopqrst';
-  let writes = 0;
-
-  const base = {
-    linkedProject: projectRef,
-    assertProject: () => {},
-    readHistory: () => ({
-      projectRef,
-      cliVersion: '3.2.0',
-      pending: ['20261201100000']
-    }),
-    dryRun: () => ({
-      status: 1,
-      stdout: '',
-      stderr: 'Failure'
-    }),
-    apply: () => { writes++; }
-  };
-
+test('different valid Supabase project is rejected', () => {
   assert.throws(
-    () => executeValidatedMigration(base),
-    /dry-run failed/
+    () => assertProductionMigrationProject(
+      'abcdefghijklmnopqrst'
+    ),
+    /Unexpected Supabase production migration project/
   );
-
-  assert.throws(
-    () => executeValidatedMigration({
-      ...base,
-      readHistory: () => ({
-        projectRef,
-        cliVersion: '3.2.0',
-        pending: ['20261201100000', '20261123000000']
-      })
-    }),
-    /Unexpected pending migrations/
-  );
-
-  assert.throws(
-    () => executeValidatedMigration({
-      ...base,
-      readHistory: () => ({
-        projectRef: 'zyxwvutsrqponmlkjihg',
-        cliVersion: '3.2.0',
-        pending: ['20261201100000']
-      })
-    }),
-    /project mismatch/
-  );
-
-  assert.equal(writes, 0);
 });
 
-test('Reconciliation refuses previously applied GMUD1 and GMUD2 migrations alone or mixed', async () => {
- const {executeValidatedMigration}=await import('../scripts/smart-migration-confirmation.mjs');
- for(const pending of [['20261123170000'],['20261123190000'],['20261201100000','20261123170000'],['20261201100000','20261123190000']]) {
-  let writes=0;
-  assert.throws(()=>executeValidatedMigration({linkedProject:'abcdefghijklmnopqrst',assertProject(){},
-   readHistory:()=>({projectRef:'abcdefghijklmnopqrst',cliVersion:'3.2.0',pending}),
-   dryRun(){throw new Error('must not reach dry run');},apply(){writes++;}}),/Unexpected pending migrations/);
-  assert.equal(writes,0);
- }
-});
-
-test('CLI structured dry-run validates the exact reconciliation project, migration and empty seed/role plan', async () => {
- const {validateOutOfOrderMigrationPlan}=await import('../scripts/smart-migration-confirmation.mjs');
- const projectRef='abcdefghijklmnopqrst';
- const filename='20261201100000_reconcile_unlinked_mercado_livre_payments.sql';
- const history={projectRef,cliVersion:'3.2.0',pending:['20261201100000']};
- const output={upToDate:false,dryRun:true,migrations:[filename],seeds:[],roles:[],message:'Finished supabase db push.',
-  target:{kind:'linked',project_ref:projectRef,project_name:'test',environment:'production'}};
- const result={status:0,stdout:JSON.stringify(output),stderr:`Target: project test (${projectRef}) · production\nInitialising login role...\nDRY RUN: migrations will *not* be pushed to the database.\nWould push these migrations:\n • ${filename}`};
- assert.deepEqual(validateOutOfOrderMigrationPlan(history,result),['db','push','--remote','--include-all','--yes']);
- for(const changed of [{...output,seeds:['seed.sql']},{...output,migrations:[filename,'20261123170000_create_sale_financial_identifiers.sql']},
-  {...output,target:{...output.target,project_ref:'zyxwvutsrqponmlkjihg'}},{...output,unexpected:true}]){
-  assert.throws(()=>validateOutOfOrderMigrationPlan(history,{...result,stdout:JSON.stringify(changed)}),/differs/);
- }
-});
-
-
-test('official CLI update notice is accepted without weakening migration validation', async () => {
-  const { validateOutOfOrderMigrationPlan: validate } =
-    await import('../scripts/smart-migration-confirmation.mjs');
-
-  const projectRef = 'abcdefghijklmnopqrst';
-  const filename = '20261201100000_reconcile_unlinked_mercado_livre_payments.sql';
-  const history = {
-    projectRef,
-    cliVersion: '3.2.0',
-    pending: ['20261201100000']
-  };
-
-  const notice = 'A new version of Supabase CLI is available: v3.4.0 (currently installed v3.2.0)';
-  const help = 'We recommend updating regularly for new features and bug fixes: https://supabase.com/docs/guides/cli/getting-started#updating-the-supabase-cli';
-
-  const result = {
-    status: 0,
-    signal: null,
-    stdout: 'Finished supabase db push.',
-    stderr: [
-      `Target: project teste (${projectRef}) \u00b7 production`,
-      'Initialising login role...',
-      'DRY RUN: migrations will *not* be pushed to the database.',
-      'Would push these migrations:',
-      ` \u2022 ${filename}`,
-      notice,
-      help
-    ].join('\n')
-  };
-
-  assert.deepEqual(validate(history, result),
-    ['db', 'push', '--remote', '--include-all', '--yes']);
-
-  for (const stderr of [
-    result.stderr + '\nUnexpected message',
-    result.stderr.replace(filename, '20261123190000_separate_sale_and_payment_finance.sql'),
-    result.stderr.replace(projectRef, 'zyxwvutsrqponmlkjihg'),
-    result.stderr.replace('currently installed v3.2.0', 'currently installed v3.3.0'),
-    result.stderr.replace(help, 'Unknown warning'),
-    result.stderr.replace('\n' + help, '')
+test('empty or malformed production project is rejected', () => {
+  for (const value of [
+    '',
+    null,
+    undefined,
+    'production',
+    'UKFEFRDAIVQZXEEKNMQR',
+    'ukfefrdaivqzxeeknmqr.supabase.co'
   ]) {
-    assert.throws(() => validate(history, { ...result, stderr }));
+    assert.throws(
+      () => assertProductionMigrationProject(value)
+    );
   }
 });

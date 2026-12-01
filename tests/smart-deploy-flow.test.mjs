@@ -13,6 +13,11 @@ function fixture(c, failAt, options = {}) {
     confirm: async () => { step('confirm'); return options.answer ?? 'DEPLOY'; },
     loadProgress: async () => progress,
     saveProgress: async value => { step('saveProgress'); progress = structuredClone(value); },
+    prepareMigrations: async () => step('prepareMigrations'),
+    revalidateMigrations: async () => {
+      step('revalidateMigrations');
+      return options.neverConfirm ? false : migrated;
+    },
     confirmMigrations: async () => { step('confirmMigrations'); return options.neverConfirm ? false : migrated; },
     migrate: async () => { step('migrate'); migrated = true; },
     isPublished: async () => published,
@@ -33,7 +38,12 @@ for (const frontend of [false, true]) for (const migration of [false, true]) for
     assert.equal(f.calls.includes('waitVercel'), frontend);
     assert.equal(f.calls.includes('updateWorker'), worker);
     assert.equal(f.calls.includes('complete'), true);
-    if (migration) assert.ok(f.calls.lastIndexOf('confirmMigrations') < f.calls.indexOf('push'));
+    if (migration) {
+      assert.ok(f.calls.indexOf('prepareMigrations') < f.calls.indexOf('confirm'));
+      assert.ok(f.calls.indexOf('revalidateMigrations') > f.calls.indexOf('confirm'));
+      assert.ok(f.calls.indexOf('revalidateMigrations') < f.calls.indexOf('migrate'));
+      assert.ok(f.calls.lastIndexOf('confirmMigrations') < f.calls.indexOf('push'));
+    }
     if (frontend && worker) assert.ok(f.calls.indexOf('waitVercel') < f.calls.indexOf('updateWorker'));
     assert.ok(f.calls.indexOf('complete') > f.calls.indexOf('push'));
   });
@@ -103,4 +113,202 @@ test('failed corrective deployment preserves baseline and superseded progress', 
   await assert.rejects(executeDeployment(f.plan, f.io));
   assert.equal(f.calls.includes('complete'), false);
   assert.deepEqual(f.progress().superseded, progress);
+});
+
+test('migration preparation failure blocks authorization and writes', async () => {
+  const f = fixture(
+    { frontend: true, migration: true, worker: true },
+    'prepareMigrations'
+  );
+
+  await assert.rejects(
+    executeDeployment(f.plan, f.io)
+  );
+
+  assert.equal(f.calls.includes('confirm'), false);
+  assert.equal(f.calls.includes('migrate'), false);
+  assert.equal(f.calls.includes('push'), false);
+  assert.equal(f.calls.includes('complete'), false);
+});
+
+test('migration revalidation failure blocks all writes', async () => {
+  const f = fixture(
+    { frontend: true, migration: true, worker: true },
+    'revalidateMigrations'
+  );
+
+  await assert.rejects(
+    executeDeployment(f.plan, f.io)
+  );
+
+  assert.equal(f.calls.includes('confirm'), true);
+  assert.equal(f.calls.includes('migrate'), false);
+  assert.equal(f.calls.includes('push'), false);
+  assert.equal(f.calls.includes('complete'), false);
+});
+
+test('cancelled migration deployment never applies SQL', async () => {
+  const f = fixture(
+    { migration: true },
+    null,
+    { answer: 'CANCEL' }
+  );
+
+  await assert.rejects(
+    executeDeployment(f.plan, f.io),
+    /DEPLOY/
+  );
+
+  assert.equal(f.calls.includes('prepareMigrations'), true);
+  assert.equal(f.calls.includes('revalidateMigrations'), false);
+  assert.equal(f.calls.includes('migrate'), false);
+  assert.equal(f.calls.includes('push'), false);
+});
+
+test('already applied migrations never trigger another DB push', async () => {
+  const f = fixture(
+    { migration: true },
+    null,
+    { applied: true }
+  );
+
+  await executeDeployment(f.plan, f.io);
+
+  assert.equal(f.calls.includes('prepareMigrations'), true);
+  assert.equal(f.calls.includes('revalidateMigrations'), true);
+  assert.equal(f.calls.includes('migrate'), false);
+  assert.equal(f.calls.includes('push'), true);
+});
+
+test('deploy without migrations never invokes migration controller', async () => {
+  const f = fixture({ frontend: true, worker: true });
+
+  await executeDeployment(f.plan, f.io);
+
+  for (const name of [
+    'prepareMigrations',
+    'revalidateMigrations',
+    'confirmMigrations',
+    'migrate'
+  ]) {
+    assert.equal(f.calls.includes(name), false);
+  }
+});
+
+test('previously confirmed migration becoming pending blocks recovery', async () => {
+  const f = fixture(
+    { migration: true },
+    null,
+    {
+      applied: false,
+      published: false,
+      progress: {
+        target: 'target',
+        base: 'base',
+        migration: true
+      }
+    }
+  );
+
+  await assert.rejects(
+    executeDeployment(f.plan, f.io),
+    /Previously confirmed migrations became pending/
+  );
+
+  assert.equal(f.calls.includes('migrate'), false);
+  assert.equal(f.calls.includes('push'), false);
+  assert.equal(f.calls.includes('saveProgress'), false);
+  assert.equal(f.calls.includes('complete'), false);
+});
+
+test('confirmed migration recovery before push does not repeat DB push', async () => {
+  const f = fixture(
+    { migration: true },
+    null,
+    {
+      applied: true,
+      published: false,
+      progress: {
+        target: 'target',
+        base: 'base',
+        migration: true
+      }
+    }
+  );
+
+  await executeDeployment(f.plan, f.io);
+
+  assert.equal(f.calls.includes('migrate'), false);
+  assert.equal(f.calls.includes('push'), true);
+  assert.equal(f.calls.includes('complete'), true);
+});
+
+test('published target with pending migration blocks recovery', async () => {
+  const f = fixture(
+    { migration: true },
+    null,
+    {
+      applied: false,
+      published: true,
+      progress: {
+        target: 'target',
+        base: 'base',
+        migration: true,
+        pushed: true
+      }
+    }
+  );
+
+  await assert.rejects(
+    executeDeployment(f.plan, f.io)
+  );
+
+  assert.equal(f.calls.includes('migrate'), false);
+  assert.equal(f.calls.includes('push'), false);
+  assert.equal(f.calls.includes('complete'), false);
+});
+
+test('migration intent is persisted before database execution', async () => {
+  const f = fixture({ migration: true });
+
+  await executeDeployment(f.plan, f.io);
+
+  assert.ok(f.calls.includes('saveProgress'));
+  assert.ok(f.calls.includes('migrate'));
+
+  assert.ok(
+    f.calls.indexOf('saveProgress') <
+    f.calls.indexOf('migrate')
+  );
+});
+
+test('migration intent persistence failure blocks database execution', async () => {
+  const f = fixture(
+    { migration: true },
+    'saveProgress'
+  );
+
+  await assert.rejects(
+    executeDeployment(f.plan, f.io)
+  );
+
+  assert.equal(f.calls.includes('migrate'), false);
+  assert.equal(f.calls.includes('push'), false);
+  assert.equal(f.calls.includes('complete'), false);
+});
+
+test('failed database execution preserves recovery journal', async () => {
+  const f = fixture(
+    { migration: true },
+    'migrate'
+  );
+
+  await assert.rejects(
+    executeDeployment(f.plan, f.io)
+  );
+
+  assert.ok(f.calls.includes('saveProgress'));
+  assert.equal(f.calls.includes('clearProgress'), false);
+  assert.equal(f.calls.includes('push'), false);
+  assert.equal(f.calls.includes('complete'), false);
 });

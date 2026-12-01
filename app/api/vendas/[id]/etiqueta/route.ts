@@ -11,7 +11,7 @@ import { createShopeeClient, getShopeeOAuthConfig } from "@/lib/shopee-oauth";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
   try {
     const { data: sale } = await supabaseAdmin()
@@ -38,33 +38,52 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const account = accountId
       ? await getMercadoLivreAccountById(accountId)
       : await getMercadoLivreAccountForNotification(sellerId);
-    const shipment = await getMercadoLivreShipment(String(sale.shipment_id), account);
-    const printable = shipment.status === "ready_to_ship"
-      && ["ready_to_print", "printed"].includes(String(shipment.substatus || ""));
-    if (!printable) {
+    const packId = extractPackId(raw, payload);
+    const requestedOrderIds = [...new Set((new URL(request.url).searchParams.get("orderIds") || "")
+      .split(",").map(value => value.trim()).filter(value => /^\d+$/.test(value)))].slice(0, 100);
+    let packageSales = [sale];
+    if (packId && requestedOrderIds.length > 1) {
+      const { data } = await supabaseAdmin().from("venda")
+        .select("id,marketplace,order_id,shipment_id,status_original,raw_data")
+        .eq("marketplace", "mercado_livre").in("order_id", requestedOrderIds)
+        .eq("raw_data->>marketplace_account_id", accountId).throwOnError();
+      packageSales = (data || []).filter((candidate: Record<string, any>) => {
+        const candidateRaw = (candidate.raw_data || {}) as Record<string, any>;
+        return extractPackId(candidateRaw, (candidateRaw.payload || candidateRaw) as Record<string, any>) === packId;
+      });
+      if (!packageSales.some(candidate => String(candidate.id) === String(sale.id))) packageSales.push(sale);
+    }
+    const shipmentIds = [...new Set(packageSales.map(candidate => String(candidate.shipment_id || "")).filter(Boolean))];
+    const shipments = await Promise.all(shipmentIds.map(id => getMercadoLivreShipment(id, account)));
+    const printableShipmentIds = shipmentIds.filter((_, index) => shipments[index].status === "ready_to_ship"
+      && ["ready_to_print", "printed"].includes(String(shipments[index].substatus || "")));
+    if (!printableShipmentIds.length) {
+      const unprintable = shipments[0] || {};
       return labelUnavailablePage(
         String(sale.order_id),
-        String(shipment.status || sale.status_original || ""),
-        String(shipment.substatus || "")
+        String(unprintable.status || sale.status_original || ""),
+        String(unprintable.substatus || "")
       );
     }
 
     const accessToken = await getValidMercadoLivreAccessToken(account);
     const response = await fetch(
-      `https://api.mercadolibre.com/shipment_labels?shipment_ids=${encodeURIComponent(String(sale.shipment_id))}&response_type=pdf`,
+      `https://api.mercadolibre.com/shipment_labels?shipment_ids=${encodeURIComponent(printableShipmentIds.join(","))}&response_type=pdf`,
       { headers: { authorization: `Bearer ${accessToken}` }, cache: "no-store" }
     );
     if (!response.ok) {
       const error = await response.text();
       return NextResponse.json({ error: `Falha ao gerar etiqueta: ${error}` }, { status: response.status });
     }
-    await markLabelPrinted(sale);
+    for (const packageSale of packageSales) {
+      if (printableShipmentIds.includes(String(packageSale.shipment_id || ""))) await markLabelPrinted(packageSale);
+    }
 
     return new NextResponse(await response.arrayBuffer(), {
       status: 200,
       headers: {
         "content-type": response.headers.get("content-type") || "application/pdf",
-        "content-disposition": `inline; filename="etiqueta-${sale.order_id}.pdf"`,
+        "content-disposition": `inline; filename="etiqueta-${packId || sale.order_id}.pdf"`,
         "cache-control": "private, no-store"
       }
     });
@@ -73,6 +92,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       error: error instanceof Error ? error.message : "Não foi possível obter a etiqueta."
     }, { status: 500 });
   }
+}
+
+function extractPackId(raw: Record<string, any>, payload: Record<string, any>) {
+  const identifier = raw.sale_identifiers?.identifiers?.find((item: Record<string, any>) => item.identifierType === "PACK_ID")?.identifierValue;
+  const value = payload.order?.pack_id || identifier;
+  return value == null ? "" : String(value);
 }
 
 async function shopeeLabel(sale: Record<string, any>) {

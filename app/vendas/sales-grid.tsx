@@ -6,6 +6,12 @@ import { useEffect, useState } from "react";
 
 export type SaleGridRow = {
   id: string;
+  accountId: string;
+  packId: string | null;
+  orderIds: string[];
+  shipmentIds: string[];
+  numericTotals: { products: number; shipping: number; fees: number; discounts: number; net: number };
+  financeConfirmed: boolean;
   date: string;
   marketplaceCode: string;
   marketplace: string;
@@ -116,7 +122,8 @@ function SaleEntry({ row, expanded, onToggle }: { row: SaleGridRow; expanded: bo
     setWorking(true);
     setActionError("");
     try {
-      const labelUrl = await waitForLabel(`/api/vendas/${row.id}/etiqueta`);
+      const orderIds = new URLSearchParams({ orderIds: row.orderIds.join(",") });
+      const labelUrl = await waitForLabel(`/api/vendas/${row.id}/etiqueta?${orderIds}`);
       if (labelWindow) labelWindow.location.href = labelUrl;
       else window.open(labelUrl, "_blank", "noopener,noreferrer");
       markProcessed();

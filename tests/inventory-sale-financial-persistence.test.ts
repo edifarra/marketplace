@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as crypto from 'node:crypto';
 import {loadPage} from './helpers/page-harness';
 import {persistMercadoLivreSale} from '../lib/mercado-livre-sale-write';
+import {shouldPreserveMercadoLivreStatus} from '../lib/mercado-livre-status';
 
 test('sale registration preserves commercial values and leaves payment snapshots out of sale writes',async()=>{
  const writes:any[]=[],rpcs:any[]=[];let previous:any={id:'sale',updated_at:'2026-01-01T00:00:00Z',raw_data:{marker:'keep',financial_capture:{state:'legacy'}}};
@@ -14,6 +15,7 @@ test('sale registration preserves commercial values and leaves payment snapshots
  }});return q;},rpc(name:string,args:any){rpcs.push({name,args});return {throwOnError:async()=>({data:[],error:null})};}};
  const mod=loadPage('lib/inventory.ts',{
   crypto,'./mercado-livre-sale-write':{persistMercadoLivreSale},'./supabase-admin':{supabaseAdmin:()=>db},
+  './mercado-livre-status':{shouldPreserveMercadoLivreStatus},
   './sales-fulfillment':{salePostedAt:()=>null},'./marketplace-activity-labels':{activityDescription:()=>''},'./telegram-notifications':{notifyNewSale:async()=>{}},
   './outgoing-activities':{drainOutgoingActivities:async()=>{},enqueueOutgoingActivity:async()=>{}},'./direct-marketplace-publisher':{enqueueDirectListingUpdates:async()=>{}}
  });

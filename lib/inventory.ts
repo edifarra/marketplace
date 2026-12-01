@@ -7,6 +7,7 @@ import { activityDescription } from "./marketplace-activity-labels";
 import { notifyNewSale } from "./telegram-notifications";
 import { drainOutgoingActivities, enqueueOutgoingActivity } from "./outgoing-activities";
 import { enqueueDirectListingUpdates } from "./direct-marketplace-publisher";
+import { shouldPreserveMercadoLivreStatus } from "./mercado-livre-status";
 
 export type MarketplaceSaleInput = {
   activityId?: string;
@@ -86,23 +87,28 @@ export async function registerMarketplaceSale(input: MarketplaceSaleInput) {
     if (items.length === 0) throw new Error("Nenhum item com SKU encontrado no evento.");
 
     const status = String(input.status || "unknown");
-    const statusResult = await resolveSaleStatus(
-      input.marketplace,
-      String(input.mappingStatus || status),
-      String(input.mappingSubstatus || "")
-    );
-
     const previousSale = await supabase.from("venda")
-      .select("id,raw_data,updated_at,valor_liquido")
+      .select("id,raw_data,updated_at,valor_liquido,status_original,status_id,status_venda(id,reserves_stock,final_status,deducts_physical_stock,releases_stock)")
       .eq("marketplace", input.marketplace).eq("order_id", orderId).maybeSingle().throwOnError();
     const previousRawData = (previousSale.data?.raw_data as Record<string, unknown> | null) || {};
     if (input.marketplace === "mercado_livre" && previousRawData.marketplace_account_id
         && previousRawData.marketplace_account_id !== input.marketplaceAccountId) {
       throw new Error("Venda pertence a outra conta Mercado Livre.");
     }
+    const preserveStatus = input.marketplace === "mercado_livre"
+      && shouldPreserveMercadoLivreStatus(previousSale.data?.status_original, status);
+    const effectiveStatus = preserveStatus ? String(previousSale.data?.status_original || status) : status;
+    const previousStatusMapping = previousSale.data?.status_venda as Record<string, any> | null;
+    const statusResult = preserveStatus && previousStatusMapping
+      ? { data: previousStatusMapping }
+      : await resolveSaleStatus(
+          input.marketplace,
+          preserveStatus ? String(previousSale.data?.status_original || status) : String(input.mappingStatus || effectiveStatus),
+          preserveStatus ? "" : String(input.mappingSubstatus || "")
+        );
     const detectedPostedAt = salePostedAt({
       marketplace: input.marketplace,
-      status_original: status,
+      status_original: effectiveStatus,
       raw_data: { payload: input.rawPayload }
     })?.toISOString();
 
@@ -125,7 +131,9 @@ export async function registerMarketplaceSale(input: MarketplaceSaleInput) {
         ...(input.marketplace === "mercado_livre" && input.saleIdentifiers ? {
           sale_identifiers: { source: "mercado_livre.orders", identifiers: input.saleIdentifiers }
         } : {}),
-        payload: input.rawPayload,
+        payload: preserveStatus
+          ? preserveMercadoLivrePayload(previousRawData.payload, input.rawPayload)
+          : input.rawPayload,
         marketplace_account_id: input.marketplaceAccountId || null,
         marketplace_nickname: input.marketplaceNickname || null,
         marketplace_posted_at: previousRawData.marketplace_posted_at || detectedPostedAt || null
@@ -164,7 +172,7 @@ export async function registerMarketplaceSale(input: MarketplaceSaleInput) {
       p_sale_id: vendaId,
       p_reserve: Boolean(statusResult.data?.reserves_stock),
       p_release: Boolean(statusResult.data?.releases_stock),
-      p_deduct_physical: Boolean(statusResult.data?.deducts_physical_stock) || Boolean(detectedPostedAt)
+      p_deduct_physical: Boolean(statusResult.data?.deducts_physical_stock) || (!preserveStatus && Boolean(detectedPostedAt))
     }).throwOnError();
     for (const inventory of transition.data || []) {
       await syncListingsStock(String(inventory.product_id), number(inventory.estoque_disponivel), {
@@ -200,6 +208,18 @@ export async function registerMarketplaceSale(input: MarketplaceSaleInput) {
     await history(activityId, "processing", "error", { error: message });
     throw error;
   }
+}
+
+function preserveMercadoLivrePayload(previous: unknown, incoming: unknown) {
+  const oldPayload = previous && typeof previous === "object" ? previous as Record<string, any> : {};
+  const nextPayload = incoming && typeof incoming === "object" ? incoming as Record<string, any> : {};
+  return {
+    ...nextPayload,
+    ...(oldPayload.shipment ? { shipment: oldPayload.shipment } : {}),
+    ...(oldPayload.shipmentHistory ? { shipmentHistory: oldPayload.shipmentHistory } : {}),
+    ...(oldPayload.shipmentItems ? { shipmentItems: oldPayload.shipmentItems } : {}),
+    ...(oldPayload.shipmentSla ? { shipmentSla: oldPayload.shipmentSla } : {})
+  };
 }
 
 async function auditSaleInventory(vendaId: string) {

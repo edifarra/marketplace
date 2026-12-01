@@ -15,6 +15,7 @@ export function loadPage(path: string, mocks: Record<string, unknown>, source?: 
     module, exports: module.exports, URLSearchParams,
     require(name: string) {
       if (Object.hasOwn(mocks, name)) return mocks[name];
+      if (name === "@/lib/mercado-livre-packages") return requireModule("../../lib/mercado-livre-packages");
       if (name === "react/jsx-runtime") return requireModule(name);
       if (name === "next/link") return { default: "a", __esModule: true };
       if (name === "next/image") return { default: "img", __esModule: true };

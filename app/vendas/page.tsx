@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { SalesGrid, type SaleGridRow } from "./sales-grid";
 import { UpdateSalesButton } from "./update-sales-button";
 import { deferredShipping, extractSaleShipping, overduePrintedLabel, saleLabelPrintedAt, saleShippingAction } from "@/lib/sales-fulfillment";
+import { groupMercadoLivrePackageRows } from "@/lib/mercado-livre-packages";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,18 +30,20 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     loadAllSalesRows((from, to) => db.from("venda_estoque_auditoria").select("venda_id,sku,status,mensagem,estoque_fisico,estoque_disponivel,reservas_ativas,estoque_disponivel_esperado,checked_at").order("id").range(from, to), "venda_estoque_auditoria")
   ]);
   const productTitles = new Map((products || []).map((product) => [normalizeSku(product.sku), String(product.title || "")]));
-  const shippingTodayCount = ((sales || []) as unknown as Sale[])
+  const shippingTodaySales = ((sales || []) as unknown as Sale[])
     .filter(isEffectiveSale)
     .filter((sale) => !deferredShipping(sale) && !overduePrintedLabel(sale) && Boolean(saleShippingAction(sale)))
-    .length;
+  const shippingTodayCount = new Set(shippingTodaySales.map(sale => {
+    const accountId = String(sale.raw_data?.marketplace_account_id || "");
+    return sale.marketplace === "mercado_livre" && sale.shipment_id
+      ? `${sale.marketplace}:${accountId}:shipment:${sale.shipment_id}`
+      : `${sale.marketplace}:${accountId}:order:${sale.order_id}`;
+  })).size;
   const itemMap = new Map<string, Array<Record<string, unknown>>>();
   for (const item of items || []) itemMap.set(String(item.venda_id), [...(itemMap.get(String(item.venda_id)) || []), item]);
   const auditMap = new Map<string, Array<Record<string, unknown>>>();
   for (const audit of inventoryAudits || []) auditMap.set(String(audit.venda_id), [...(auditMap.get(String(audit.venda_id)) || []), audit]);
-  const sortedSales = ((sales || []) as unknown as Sale[])
-    .filter((sale) => !orderIdFilter || sale.order_id.toLocaleUpperCase("pt-BR").includes(orderIdFilter))
-    .filter((sale) => !skuFilter || (itemMap.get(sale.id) || []).some((item) => normalizeSku(item.sku).includes(skuFilter)))
-    .sort(compareSales);
+  const sortedSales = ((sales || []) as unknown as Sale[]).sort(compareSales);
   const rows = sortedSales.map((sale): SaleGridRow => {
     const raw = sale.raw_data || {};
     const financial = raw.financial_capture as {state?:string;commercial_net?:number|null} | undefined;
@@ -65,6 +68,19 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
       : sale.status_venda?.description || statusLabel(sale.status_venda?.internal_status || sale.status_original);
     return {
       id: sale.id,
+      accountId: String(raw.marketplace_account_id || ""),
+      packId: sale.marketplace === "mercado_livre"
+        ? firstText((raw.payload as Record<string, any> | undefined)?.order?.pack_id, (raw.sale_identifiers as any)?.identifiers?.find((identifier: any) => identifier.identifierType === "PACK_ID")?.identifierValue) || null
+        : null,
+      orderIds: [sale.order_id],
+      shipmentIds: sale.shipment_id ? [sale.shipment_id] : [],
+      numericTotals: {
+        products: Number(sale.valor_produtos || 0), shipping: Number(sale.valor_frete || 0), fees: Number(sale.valor_taxas || 0),
+        discounts: Number(sale.valor_descontos || 0), net: sale.marketplace === "mercado_livre"
+          ? confirmedFinancial ? Number(confirmedFinancial.commercial_net || 0) : 0
+          : Number(sale.valor_liquido || 0)
+      },
+      financeConfirmed: sale.marketplace !== "mercado_livre" || Boolean(confirmedFinancial),
       date: dateTime(sale.data_venda || sale.created_at),
       marketplaceCode: sale.marketplace,
       marketplace: marketplaceLabel(sale.marketplace),
@@ -121,7 +137,18 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
       })),
       shippingHistory
     };
-  }).sort(compareSaleRows);
+  });
+  const groupedRows = groupMercadoLivrePackageRows(rows, money);
+  const filteredRows = groupedRows
+    .filter(row => !orderIdFilter || row.orderIds.some(orderId => orderId.toLocaleUpperCase("pt-BR").includes(orderIdFilter)))
+    .filter(row => !skuFilter || row.items.some(item => normalizeSku(item.sku).includes(skuFilter)));
+  filteredRows.sort(compareSaleRows);
+  const packageCount = new Set(filteredRows.filter(row => row.packId).map(row => `${row.accountId}:${row.packId}`)).size;
+  const orderCount = filteredRows.reduce((sum, row) => sum + row.orderIds.length, 0);
+  const productCount = filteredRows.reduce((sum, row) => sum + row.totalItems, 0);
+  const shipmentCount = new Set(filteredRows.flatMap(row => row.shipmentIds.length
+    ? row.shipmentIds.map(id => `${row.marketplaceCode}:${row.accountId}:${id}`)
+    : row.orderIds.map(id => `${row.marketplaceCode}:${row.accountId}:order:${id}`))).size;
 
   return <main className="shell"><Sidebar /><section className="main">
     <div className="topbar sales-topbar">
@@ -143,7 +170,7 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
         </div>
       </form>
     </section>
-    <section className="section card"><div className="table-toolbar"><div><h2>Vendas dos Marketplaces</h2><div className="muted">{rows.length} venda(s) encontrada(s). Clique em uma venda para visualizar os valores e itens.</div></div></div><SalesGrid rows={rows} /></section>
+    <section className="section card"><div className="table-toolbar"><div><h2>Vendas dos Marketplaces</h2><div className="muted">{filteredRows.length} linhas comerciais · {packageCount} pacotes · {orderCount} pedidos · {productCount} produtos · {shipmentCount} envios. Clique para visualizar os pedidos e itens.</div></div></div><SalesGrid rows={filteredRows} /></section>
   </section></main>;
 }
 

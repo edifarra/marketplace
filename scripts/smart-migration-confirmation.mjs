@@ -57,8 +57,8 @@ export function confirmLinkedMigrations(versions, options = {}) {
 }
 
 export function validateOutOfOrderMigrationPlan(history, result) {
-  const allowed = '20261123190000';
-  const filename = '20261123190000_separate_sale_and_payment_finance.sql';
+  const allowed = '20261201100000';
+  const filename = '20261201100000_reconcile_unlinked_mercado_livre_payments.sql';
 
   if (history?.cliVersion !== '3.2.0' ||
       !/^[a-z0-9]{20}$/.test(history.projectRef ?? '') ||
@@ -78,6 +78,16 @@ export function validateOutOfOrderMigrationPlan(history, result) {
   const lines = result.stderr.split(/\r?\n/)
     .map(line => line.trim())
     .filter(Boolean);
+
+  // Accept only the official CLI update notice at the end of stderr.
+  const updateNotice = /^A new version of Supabase CLI is available: v\d+\.\d+\.\d+ \(currently installed v3\.2\.0\)$/;
+  const updateHelp = 'We recommend updating regularly for new features and bug fixes: https://supabase.com/docs/guides/cli/getting-started#updating-the-supabase-cli';
+
+  if (lines.length >= 2 &&
+      updateNotice.test(lines[lines.length - 2]) &&
+      lines[lines.length - 1] === updateHelp) {
+    lines.splice(-2, 2);
+  }
 
   const target = /^Target: project .+ \(([a-z0-9]{20})\) \u00b7 production$/
     .exec(lines[0] ?? '');
@@ -127,7 +137,7 @@ export function executeValidatedMigration({
   }
 
   if (history.pending?.length !== 1 ||
-      history.pending[0] !== '20261123190000') {
+      history.pending[0] !== '20261201100000') {
     throw new Error('Unexpected pending migrations; deployment blocked.');
   }
 

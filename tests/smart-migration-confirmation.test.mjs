@@ -139,12 +139,12 @@ test('out-of-order migration plan validates CLI 3.2.0 output and rejects unexpec
     await import('../scripts/smart-migration-confirmation.mjs');
 
   const projectRef = 'abcdefghijklmnopqrst';
-  const filename = '20261123190000_separate_sale_and_payment_finance.sql';
+  const filename = '20261201100000_reconcile_unlinked_mercado_livre_payments.sql';
 
   const history = {
     projectRef,
     cliVersion: '3.2.0',
-    pending: ['20261123190000']
+    pending: ['20261201100000']
   };
 
   const result = {
@@ -189,13 +189,13 @@ test('validated migration executes only after successful dry-run', async () => {
     await import('../scripts/smart-migration-confirmation.mjs');
 
   const projectRef = 'abcdefghijklmnopqrst';
-  const filename = '20261123190000_separate_sale_and_payment_finance.sql';
+  const filename = '20261201100000_reconcile_unlinked_mercado_livre_payments.sql';
   const calls = [];
 
   const history = {
     projectRef,
     cliVersion: '3.2.0',
-    pending: ['20261123190000']
+    pending: ['20261201100000']
   };
 
   const result = {
@@ -251,7 +251,7 @@ test('validated migration blocks writes on unsafe inputs', async () => {
     readHistory: () => ({
       projectRef,
       cliVersion: '3.2.0',
-      pending: ['20261123190000']
+      pending: ['20261201100000']
     }),
     dryRun: () => ({
       status: 1,
@@ -272,7 +272,7 @@ test('validated migration blocks writes on unsafe inputs', async () => {
       readHistory: () => ({
         projectRef,
         cliVersion: '3.2.0',
-        pending: ['20261123190000', '20261123000000']
+        pending: ['20261201100000', '20261123000000']
       })
     }),
     /Unexpected pending migrations/
@@ -284,7 +284,7 @@ test('validated migration blocks writes on unsafe inputs', async () => {
       readHistory: () => ({
         projectRef: 'zyxwvutsrqponmlkjihg',
         cliVersion: '3.2.0',
-        pending: ['20261123190000']
+        pending: ['20261201100000']
       })
     }),
     /project mismatch/
@@ -293,9 +293,9 @@ test('validated migration blocks writes on unsafe inputs', async () => {
   assert.equal(writes, 0);
 });
 
-test('GMUD2 refuses the already-applied GMUD1 migration alone or mixed', async () => {
+test('Reconciliation refuses previously applied GMUD1 and GMUD2 migrations alone or mixed', async () => {
  const {executeValidatedMigration}=await import('../scripts/smart-migration-confirmation.mjs');
- for(const pending of [['20261123170000'],['20261123190000','20261123170000']]) {
+ for(const pending of [['20261123170000'],['20261123190000'],['20261201100000','20261123170000'],['20261201100000','20261123190000']]) {
   let writes=0;
   assert.throws(()=>executeValidatedMigration({linkedProject:'abcdefghijklmnopqrst',assertProject(){},
    readHistory:()=>({projectRef:'abcdefghijklmnopqrst',cliVersion:'3.2.0',pending}),
@@ -304,11 +304,11 @@ test('GMUD2 refuses the already-applied GMUD1 migration alone or mixed', async (
  }
 });
 
-test('CLI structured dry-run validates the exact GMUD2 project, migration and empty seed/role plan', async () => {
+test('CLI structured dry-run validates the exact reconciliation project, migration and empty seed/role plan', async () => {
  const {validateOutOfOrderMigrationPlan}=await import('../scripts/smart-migration-confirmation.mjs');
  const projectRef='abcdefghijklmnopqrst';
- const filename='20261123190000_separate_sale_and_payment_finance.sql';
- const history={projectRef,cliVersion:'3.2.0',pending:['20261123190000']};
+ const filename='20261201100000_reconcile_unlinked_mercado_livre_payments.sql';
+ const history={projectRef,cliVersion:'3.2.0',pending:['20261201100000']};
  const output={upToDate:false,dryRun:true,migrations:[filename],seeds:[],roles:[],message:'Finished supabase db push.',
   target:{kind:'linked',project_ref:projectRef,project_name:'test',environment:'production'}};
  const result={status:0,stdout:JSON.stringify(output),stderr:`Target: project test (${projectRef}) · production\nInitialising login role...\nDRY RUN: migrations will *not* be pushed to the database.\nWould push these migrations:\n • ${filename}`};
@@ -317,4 +317,50 @@ test('CLI structured dry-run validates the exact GMUD2 project, migration and em
   {...output,target:{...output.target,project_ref:'zyxwvutsrqponmlkjihg'}},{...output,unexpected:true}]){
   assert.throws(()=>validateOutOfOrderMigrationPlan(history,{...result,stdout:JSON.stringify(changed)}),/differs/);
  }
+});
+
+
+test('official CLI update notice is accepted without weakening migration validation', async () => {
+  const { validateOutOfOrderMigrationPlan: validate } =
+    await import('../scripts/smart-migration-confirmation.mjs');
+
+  const projectRef = 'abcdefghijklmnopqrst';
+  const filename = '20261201100000_reconcile_unlinked_mercado_livre_payments.sql';
+  const history = {
+    projectRef,
+    cliVersion: '3.2.0',
+    pending: ['20261201100000']
+  };
+
+  const notice = 'A new version of Supabase CLI is available: v3.4.0 (currently installed v3.2.0)';
+  const help = 'We recommend updating regularly for new features and bug fixes: https://supabase.com/docs/guides/cli/getting-started#updating-the-supabase-cli';
+
+  const result = {
+    status: 0,
+    signal: null,
+    stdout: 'Finished supabase db push.',
+    stderr: [
+      `Target: project teste (${projectRef}) \u00b7 production`,
+      'Initialising login role...',
+      'DRY RUN: migrations will *not* be pushed to the database.',
+      'Would push these migrations:',
+      ` \u2022 ${filename}`,
+      notice,
+      help
+    ].join('\n')
+  };
+
+  assert.deepEqual(validate(history, result),
+    ['db', 'push', '--remote', '--include-all', '--yes']);
+
+  for (const stderr of [
+    result.stderr + '\nUnexpected message',
+    result.stderr.replace(filename, '20261123190000_separate_sale_and_payment_finance.sql'),
+    result.stderr.replace(projectRef, 'zyxwvutsrqponmlkjihg'),
+    result.stderr.replace('currently installed v3.2.0', 'currently installed v3.3.0'),
+    result.stderr.replace(help, 'Unknown warning'),
+    result.stderr.replace('\n' + help, '')
+  ]) {
+    assert.throws(() => validate(history, { ...result, stderr }));
+  }
 });

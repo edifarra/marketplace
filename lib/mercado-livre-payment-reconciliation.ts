@@ -40,8 +40,9 @@ export async function reconcileUnlinkedMercadoLivrePayments(
     // may have linked the records while Orders_v2 was creating the sale.
     const current = await readPending(db, String(account.id), orderId);
     if (!current.length) {
-      await finish(db, account.id, orderId, orderActivityId, true, null);
+      const finalStatus = await finish(db, account.id, orderId, orderActivityId, true, null);
       owner = false;
+      if (finalStatus !== "completed") return { status: "failed", reconciled: 0, error: "Pagamentos financeiros continuam sem vinculo." };
       return { status: "already_linked", reconciled: 0 };
     }
 
@@ -50,7 +51,8 @@ export async function reconcileUnlinkedMercadoLivrePayments(
     const originalNotification = references.notification_payload && typeof references.notification_payload === "object"
       ? references.notification_payload
       : {};
-    const resource = String(references.resource || originalNotification.resource || `/collections/${first.payment_id}`);
+    // Use the exact pending payment, not a retained notification from a sibling.
+    const resource = `/collections/${first.payment_id}`;
     const sellerId = String(account.seller_id || account.account_id || "");
     const result = await processPayment({
       ...originalNotification,
@@ -64,8 +66,9 @@ export async function reconcileUnlinkedMercadoLivrePayments(
       requireCompleteCapture: true
     });
 
-    await finish(db, account.id, orderId, orderActivityId, true, null);
+    const finalStatus = await finish(db, account.id, orderId, orderActivityId, Boolean(result.persisted && result.saleId), result.saleId ? null : "Captura financeira sem vinculo conclusivo.");
     owner = false;
+    if (finalStatus !== "completed") return { status: "failed", reconciled: 0, error: "Pagamentos financeiros continuam sem vinculo." };
     return { status: "reconciled", reconciled: result.paymentCount, ...result };
   } catch (error) {
     if (owner) {
@@ -81,25 +84,26 @@ export async function reconcileUnlinkedMercadoLivrePayments(
 }
 
 async function readPending(db: ReturnType<typeof supabaseAdmin>, accountId: string, orderId: string): Promise<PendingPayment[]> {
-  const { data, error } = await db.from("marketplace_payment_finance")
-    .select("payment_id,source_activity_id,original_references")
-    .eq("account_id", accountId)
-    .eq("order_id_official", orderId)
-    .is("sale_id", null)
-    .order("payment_id", { ascending: true });
-  if (error) throw new Error(`Falha ao consultar pagamentos financeiros pendentes: ${error.message}`);
-  return (data || []) as PendingPayment[];
+  const { data, error } = await db.rpc("read_pending_mercado_livre_payment_reconciliation", {
+    p_account_id: accountId, p_order_id: orderId
+  }).throwOnError();
+  if (error || !Array.isArray(data)) throw new Error("Falha ao consultar pagamentos financeiros pendentes.");
+  return data as PendingPayment[];
 }
 
 async function finish(
   db: ReturnType<typeof supabaseAdmin>, accountId: string, orderId: string, ownerActivityId: string,
   succeeded: boolean, error: string | null
 ) {
-  await db.rpc("finish_mercado_livre_payment_reconciliation", {
+  const result = await db.rpc("finish_mercado_livre_payment_reconciliation", {
     p_account_id: accountId,
     p_order_id: orderId,
     p_owner_activity_id: ownerActivityId,
     p_succeeded: succeeded,
     p_error: error
   }).throwOnError();
+  if (!result.data?.finished || !["completed", "failed"].includes(result.data.status)) {
+    throw new Error("Finalizacao financeira nao confirmada.");
+  }
+  return result.data.status as "completed" | "failed";
 }

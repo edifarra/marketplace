@@ -1,29 +1,12 @@
 {
   "schemaVersion": 1,
-  "base": "21b2075953cb0b477579b59fc350ecdd3bdfb722",
+  "base": "cf77059dfe6a005841f56d477ee8da374962d214",
   "files": [
     ".smart-deploy-plan.json",
-    "lib/marketplace-conversations.ts",
-    "lib/mercado-livre-post-sale.ts",
-    "lib/outgoing-activities.ts",
-    "scripts/repair-mercado-livre-post-sale-orders.ts",
-    "scripts/smart-deploy-flow.mjs",
-    "scripts/smart-deploy.mjs",
-    "scripts/smart-execution-policy.mjs",
-    "scripts/smart-migration-authorization.mjs",
-    "scripts/smart-migration-confirmation.mjs",
-    "scripts/smart-migration-controller.mjs",
-    "tests/mercado-livre-pack-persistence.test.ts",
-    "tests/mercado-livre-payment-queue-failure.test.ts",
-    "tests/mercado-livre-post-sale-ownership.test.ts",
-    "tests/mercado-livre-post-sale-repair-ownership.test.ts",
-    "tests/mercado-livre-post-sale-reply-ownership.test.ts",
-    "tests/smart-deploy-flow.test.mjs",
-    "tests/smart-execution-policy.test.mjs",
-    "tests/smart-migration-authorization.test.mjs",
-    "tests/smart-migration-confirmation.test.mjs",
-    "tests/smart-migration-controller.test.mjs",
-    "tests/smart-migration-dynamic-plan.test.mjs"
+    "scripts/financial-refresh-core.mjs",
+    "scripts/import-financial-refresh.mjs",
+    "supabase/migrations/20261206195305_gmud4_financial_statement_refresh.sql",
+    "tests/financial-refresh-core.test.mjs"
   ],
   "dependenciesChanged": false
 }

@@ -62,8 +62,14 @@ begin
      or exists (select 1 from jsonb_array_elements_text(p_expected_payment_ids) x(value)
                  where nullif(btrim(x.value), '') is null)
      or (select count(distinct value) from jsonb_array_elements_text(p_expected_payment_ids)) <> jsonb_array_length(p_expected_payment_ids)
+     or (select count(distinct value->>'id') from jsonb_array_elements(p_payment_observations)) <> jsonb_array_length(p_payment_observations)
+     or exists (select 1 from jsonb_array_elements(p_payment_observations) x(value)
+                 where nullif(btrim(x.value->>'id'), '') is null
+                    or x.value->>'id' not in (select jsonb_array_elements_text(p_expected_payment_ids)))
      or exists (select 1 from jsonb_array_elements(order_identifiers) x(value)
                  where nullif(btrim(x.value->>'identifierType'), '') is null
+                    or x.value->>'identifierType' <> btrim(x.value->>'identifierType')
+                    or x.value->>'identifierValue' <> btrim(x.value->>'identifierValue')
                     or nullif(btrim(x.value->>'identifierValue'), '') is null
                     or (x.value->>'identifierType' = 'ORDER_ID' and x.value->>'identifierValue' <> p_order_id)
                     or (x.value->>'identifierType' = 'PAYMENT_ID'
@@ -102,11 +108,8 @@ begin
     select 1 from public.venda v
     where v.id = candidate_sale_id and v.marketplace = 'mercado_livre'
       and v.raw_data->>'marketplace_account_id' = p_marketplace_account_id::text
-      and (v.order_id = p_order_id or exists (
-        select 1 from public.venda_financeiro_identificadores i
-        where i.venda_id = v.id and i.marketplace_account_id = p_marketplace_account_id
-          and i.identifier_type = 'ORDER_ID' and i.identifier_value = p_order_id
-      ))
+      -- Legacy alias rows must not override the actual commercial order identity.
+      and v.order_id = p_order_id
   ) then
     linked_sale_id := candidate_sale_id;
   end if;

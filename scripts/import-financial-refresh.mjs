@@ -1,6 +1,6 @@
 import nextEnv from '@next/env';
 import { createClient } from '@supabase/supabase-js';
-import { randomUUID, createHmac } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { inPeriod, sha, parseLossless, decimal, amounts, latestProcessedReport, statementPayloadKey } from './financial-import-core.mjs';
 import { refreshPeriod,refreshRows,reportMatches,planRefresh } from './financial-refresh-core.mjs';
@@ -19,7 +19,7 @@ if (new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).hostname !== 'ukfefrdaivqzxeek
 const runId = randomUUID();
 let pendingRows = [];
 const summary = { runId, mode: write ? 'write' : 'dry-run', window, accounts: [], collectorVersion: '3-ml-refresh' };
-const { data: accounts, error } = await db.from('config_marketplace_accounts').select('id,name,marketplace,active,access_token,token_expires_at,seller_id,shop_id,account_id,client_id,client_secret,api_base_url');
+const { data: accounts, error } = await db.from('config_marketplace_accounts').select('id,name,marketplace,active,access_token,token_expires_at,seller_id,account_id');
 if (error) throw new Error(`Account read failed: ${error.code}`);
 const mlAccounts=accounts.filter(a=>a.marketplace==='mercado_livre');
 if(!mlAccounts.length||new Set(mlAccounts.map(a=>a.name)).size!==mlAccounts.length)throw new Error('Missing or ambiguous ML account names');
@@ -33,18 +33,11 @@ async function request(a, source, path, params = {}, method = 'GET', body, retry
     if (retry && await reloadToken(a)) return request(a, source, path, params, method, body, false, metadata);
     throw new Error('Stored OAuth token expired; renew through existing authorized connection flow');
   }
-  const shopee = a.marketplace === 'shopee';
-  const host = shopee ? 'https://partner.shopeemobile.com' : source.startsWith('ml_') ? 'https://api.mercadolibre.com' : 'https://api.mercadopago.com';
+  const host = 'https://api.mercadopago.com';
   const url = new URL(path, host);
   if (url.origin !== host) throw new Error('Unexpected API host');
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
-  if (shopee) {
-    const timestamp = Math.floor(Date.now() / 1000), partner = a.client_id || process.env.SHOPEE_PARTNER_ID, key = a.client_secret || process.env.SHOPEE_PARTNER_KEY, shop = a.shop_id || a.account_id;
-    if (!partner || !key || !shop) throw new Error('Shopee signing configuration missing');
-    const sign = createHmac('sha256', key).update('' + partner + path + timestamp + a.access_token + shop).digest('hex');
-    for (const [k, v] of Object.entries({ partner_id: partner, timestamp, access_token: a.access_token, shop_id: shop, sign })) url.searchParams.set(k, String(v));
-  }
-  const response = await fetch(url, { method, redirect: 'error', headers: { ...(shopee ? {} : { Authorization: 'Bearer ' + a.access_token }), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(45000) });
+  for (const [key,value] of Object.entries(params)) url.searchParams.set(key,String(value));
+  const response = await fetch(url, { method, redirect: 'error', headers: { Authorization: 'Bearer ' + a.access_token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(45000) });
   const bytes = Buffer.from(await response.arrayBuffer()), text = bytes.toString('utf8');
   const evidence = { id: randomUUID(), run_id: runId, account_id: a.id, source, endpoint: host + path, request_parameters: { method, query: params, ...metadata, ...(body ? { body } : {}) }, http_status: response.status, collected_at: new Date().toISOString(), response_headers: Object.fromEntries(['content-type','content-disposition','x-request-id','x-correlation-id','date'].map(k => [k, response.headers.get(k)])), body_base64: bytes.toString('base64'), body_sha256: sha(bytes) };
   if (write) await checked(db.from('financial_api_responses').insert(evidence));
@@ -71,7 +64,7 @@ async function save(a, source, semantic, externalId, date, dateBasis, currency, 
   if (write) {
     pendingRows.push(row);
   }
-  return { eligible: 1, inserted, entryId:row.id };
+  return { eligible: 1, inserted, entryId:write ? row.id : null };
 }
 async function task(accountSummary, label, work) {
   const result = { source: label, eligible: 0, inserted: 0, excluded: 0, requests: 0 };
@@ -102,7 +95,6 @@ async function task(accountSummary, label, work) {
   console.log(JSON.stringify({ account: accountSummary.account, ...result }));
 }
 const add = (result, counts) => { for (const key of ['eligible','inserted','excluded']) result[key] += counts[key] || 0; };
-const unix = value => new Date(Number(value) * 1000).toISOString();
 
 async function mercadoPago(a, out) {
   await task(out, 'mp_settlement_report', async result => {
@@ -139,6 +131,7 @@ async function mercadoPago(a, out) {
       }
       const rows=refreshRows(text,configuration.separator || ',');
       const plan=planRefresh(rows,previous,window);result.excluded+=rows.length-plan.length;
+      if(plan.some(r=>r.dateBasis.includes('SHORT'))) result.limitations.push('Date-only labels: storage midnight is not an observed timestamp; intraday cutoff cannot be established from this CSV. Coverage is as of report creation.');
       for (const { payload, raw, externalId, reuseId, date, dateBasis } of plan) {
         if(reuseId) {result.selectedEntryIds.push(reuseId);result.replayed=(result.replayed||0)+1;continue;}
         const value = payload.REAL_AMOUNT || payload.SETTLEMENT_NET_AMOUNT;
@@ -177,4 +170,4 @@ try {
 if (write) await checked(db.from('financial_import_runs').update({ finished_at: new Date().toISOString(), status: summary.status, summary }).eq('id', runId));
 if (reportPath) writeFileSync(reportPath, JSON.stringify(summary, null, 2));
 console.log(JSON.stringify(summary, null, 2));
-if (summary.status === 'failed') process.exitCode = 1;
+if (summary.status !== 'complete') process.exitCode = 1;

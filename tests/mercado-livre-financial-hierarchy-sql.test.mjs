@@ -34,7 +34,7 @@ async function setup() {
   await db.exec(readFileSync("supabase/migrations/20261123170000_create_sale_financial_identifiers.sql", "utf8"));
   await db.exec(readFileSync("supabase/migrations/20261123190000_separate_sale_and_payment_finance.sql", "utf8"));
   await db.exec(readFileSync("supabase/migrations/20261201100000_reconcile_unlinked_mercado_livre_payments.sql", "utf8"));
-  await db.exec(readFileSync("scripts/gmud4-financial-identifier-hierarchy-candidate.sql", "utf8"));
+  await db.exec(readFileSync("supabase/migrations/20261206220629_financial_identifier_hierarchy.sql", "utf8"));
   return db;
 }
 
@@ -133,6 +133,17 @@ test("a formerly completed order may be reclaimed only when a new pending paymen
    await persist(db,{orderId:order,payments:[observation("new-pending")]});
    assert.equal((await claim(db,order,"c")).claimed,true);
    assert.equal((await claim(db,order,"d")).claimed,false);
+ }finally{await db.close();}
+});
+test("cancelled and fully refunded orphan orders never create a commercial sale",async()=>{
+ const db=await setup();try{
+   const before=(await db.query("select count(*)::int n from venda")).rows[0].n;
+   const cancelled=await persist(db,{orderId:"cancelled-orphan",payments:[observation("cancelled-payment",{status:"cancelled",transaction_amount_refunded:20})]});
+   const refunded=await persist(db,{orderId:"refunded-orphan",payments:[observation("refunded-payment",{status:"refunded",transaction_amount_refunded:20})]});
+   assert.equal(cancelled.sale_id,null);
+   assert.equal(refunded.sale_id,null);
+   assert.equal((await db.query("select count(*)::int n from venda")).rows[0].n,before);
+   assert.equal((await db.query("select count(*)::int n from marketplace_payment_finance where sale_id is null and status in ('cancelled','refunded')")).rows[0].n,2);
  }finally{await db.close();}
 });
 test("pending read RPC is restricted to the service role",async()=>{

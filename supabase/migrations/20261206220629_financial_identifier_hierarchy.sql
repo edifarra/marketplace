@@ -1,6 +1,3 @@
--- CANDIDATE ONLY. Generate a new migration with the validated CLI and copy this file after review.
--- Not applied to production; must pass SQL/TS/concurrency/regression before publication.
-
 create or replace function public.persist_mercado_livre_payment_finance(
   p_marketplace_account_id uuid,
   p_seller_id text,

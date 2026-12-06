@@ -1,12 +1,13 @@
 {
   "schemaVersion": 1,
-  "base": "cf77059dfe6a005841f56d477ee8da374962d214",
+  "base": "d4fa77a794a9042f12caa09f3efab4934d083fb3",
   "files": [
     ".smart-deploy-plan.json",
-    "scripts/financial-refresh-core.mjs",
-    "scripts/import-financial-refresh.mjs",
-    "supabase/migrations/20261206195305_gmud4_financial_statement_refresh.sql",
-    "tests/financial-refresh-core.test.mjs"
+    "lib/mercado-livre-payment-reconciliation.ts",
+    "scripts/smart-test-runner.mjs",
+    "supabase/migrations/20261206220629_financial_identifier_hierarchy.sql",
+    "tests/mercado-livre-financial-hierarchy-sql.test.mjs",
+    "tests/mercado-livre-payment-reconciliation.test.ts"
   ],
   "dependenciesChanged": false
 }

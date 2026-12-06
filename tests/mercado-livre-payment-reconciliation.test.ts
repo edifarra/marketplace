@@ -5,7 +5,7 @@ import { reconcileUnlinkedMercadoLivrePayments } from "../lib/mercado-livre-paym
 const account: any = { id: "account-ed", name: "ML-ED", marketplace: "mercado_livre", seller_id: "seller-ed" };
 const orderId = "2000019763546780";
 
-function harness(options: { initial?: any[]; afterClaim?: any[]; claimed?: boolean; paymentError?: Error } = {}) {
+function harness(options: { initial?: any[]; afterClaim?: any[]; claimed?: boolean; paymentError?: Error; saleId?: string | null; finishStatus?: "completed" | "failed" } = {}) {
   let reads = 0;
   const rpcCalls: any[] = [];
   const paymentCalls: any[] = [];
@@ -13,30 +13,20 @@ function harness(options: { initial?: any[]; afterClaim?: any[]; claimed?: boole
   const rows = options.initial || [];
   const afterClaim = options.afterClaim;
   const database: any = () => ({
-    from(table: string) {
-      assert.equal(table, "marketplace_payment_finance");
-      const filters: Record<string, any> = {};
-      const query: any = new Proxy({}, { get(_target, method: string) {
-        if (["select", "eq", "is", "order"].includes(method)) return (...args: any[]) => { if (method === "eq") filters[args[0]] = args[1]; return query; };
-        if (method === "then") return (resolve: (value: any) => void) => resolve({ data: reads++ === 0 ? rows : (afterClaim ?? rows), error: null });
-        if (method === "throwOnError") return async () => ({ data: reads++ === 0 ? rows : (afterClaim ?? rows), error: null });
-        throw new Error(`Unexpected query method ${method}`);
-      }});
-      return query;
-    },
     rpc(name: string, args: any) {
+      if (name === "read_pending_mercado_livre_payment_reconciliation") return { throwOnError: async () => ({ data: reads++ === 0 ? rows : (afterClaim ?? rows), error: null }) };
       rpcCalls.push({ name, args });
       return { throwOnError: async () => {
         if (name === "claim_mercado_livre_payment_reconciliation") return { data: { claimed: options.claimed ?? true }, error: null };
         finished.push(args);
-        return { data: { finished: true }, error: null };
+        return { data: { finished: true, status: options.finishStatus ?? (args.p_succeeded ? "completed" : "failed") }, error: null };
       }};
     }
   });
   const processPayment: any = async (...args: any[]) => {
     paymentCalls.push(args);
     if (options.paymentError) throw options.paymentError;
-    return { persisted: true, paymentCount: 2, paymentId: "190410138533", saleId: "sale-1" };
+    return { persisted: true, paymentCount: 2, paymentId: "190410138533", saleId: options.saleId === undefined ? "sale-1" : options.saleId };
   };
   return { database, processPayment, rpcCalls, paymentCalls, finished };
 }
@@ -94,4 +84,29 @@ test("financial API or integrity failure releases the claim without failing comm
   assert.match(String(result.error), /indisponivel/);
   assert.equal(f.finished[0].p_succeeded, false);
   assert.match(f.finished[0].p_error, /indisponivel/);
+});
+
+
+test("financial persistence without a sale is not reported as reconciliation success", async () => {
+  const f = harness({ initial: pending, saleId: null });
+  const result = await reconcileUnlinkedMercadoLivrePayments(account, orderId, "orders-1", f);
+  assert.equal(result.status, "failed");
+  assert.equal(result.reconciled, 0);
+  assert.equal(f.finished.length, 1);
+  assert.equal(f.finished[0].p_succeeded, false);
+});
+
+test("atomic finish rejects completion while any sibling remains pending", async () => {
+  const f = harness({ initial: pending, finishStatus: "failed" });
+  const result = await reconcileUnlinkedMercadoLivrePayments(account, orderId, "orders-1", f);
+  assert.equal(result.status, "failed");
+  assert.equal(result.reconciled, 0);
+  assert.equal(f.finished.length, 1);
+});
+
+test("reconciliation targets exact pending payment even when notification resource is from a sibling", async () => {
+  const f = harness({ initial: [{ ...pending[0], original_references: { resource: "/collections/999999" } }] });
+  const result = await reconcileUnlinkedMercadoLivrePayments(account, orderId, "orders-1", f);
+  assert.equal(result.status, "reconciled");
+  assert.equal(f.paymentCalls[0][0].resource, "/collections/190410138533");
 });

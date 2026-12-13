@@ -3,6 +3,7 @@
   "base": "b658d406004e3d2cdc48aaffd36d9b2ef40cea03",
   "files": [
     ".smart-deploy-plan.json",
+    "app/api/central-reclamacoes/[id]/actions/route.ts",
     "app/api/mercado-livre/orders/recover/route.ts",
     "app/api/shopee/orders/recover/route.ts",
     "app/api/vendas/[id]/etiqueta/route.ts",

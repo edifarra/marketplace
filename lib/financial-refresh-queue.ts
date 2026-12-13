@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { appendActivityHistory, completeQueuedActivity, retryQueuedActivity } from "./marketplace-queue";
 import { supabaseAdmin } from "./supabase-admin";
-import { planFinancialRefresh } from "./financial-refresh-planner";
+import { importerAccountName, planFinancialRefresh } from "./financial-refresh-planner";
 
 const execFileAsync = promisify(execFile);
 const ACCOUNTS = new Set(["ML-ED", "ML-GI", "ML-MEI"]);
@@ -70,7 +70,7 @@ async function processFinancialRefreshActivity(activity: Record<string, any>) {
       if (heartbeatFailure) throw heartbeatFailure;
       const runId = randomUUID();
       runIds.push(runId);
-      const args = [IMPORTER, "--write", "--generate-reports", `--accounts=${accounts.join(",")}`,
+      const args = [IMPORTER, "--write", "--generate-reports", `--accounts=${accounts.map(importerAccountName).join(",")}`,
         `--start=${period.start}`, `--end=${period.end}`, `--run-id=${runId}`];
       let summary: RefreshResult;
       try {
@@ -114,7 +114,7 @@ async function processFinancialRefreshActivity(activity: Record<string, any>) {
     financialImportRunIds: runIds,
     accountsSummary: accounts.map(account => ({
       account,
-      sources: [...new Set(summaries.flatMap(summary => summary.accounts.find(item => item.account === account)?.sources.map(source => source.source) || []))]
+      sources: [...new Set(summaries.flatMap(summary => summary.accounts.find(item => item.account === importerAccountName(account))?.sources.map(source => source.source) || []))]
         .map(source => ({
           source,
           eligible: sumSource(summaries, account, source, "eligible"),
@@ -147,7 +147,8 @@ async function recoverInterruptedRuns(activity: Record<string, any>, db: ReturnT
 }
 
 function sumSource(summaries: RefreshResult[], account: string, source: string, field: string) {
-  return summaries.reduce((sum, run) => sum + Number(run.accounts.find(item => item.account === account)?.sources.find(item => item.source === source)?.[field] || 0), 0);
+  const importerAccount = importerAccountName(account);
+  return summaries.reduce((sum, run) => sum + Number(run.accounts.find(item => item.account === importerAccount)?.sources.find(item => item.source === source)?.[field] || 0), 0);
 }
 
 function parseSummary(stdout: string): RefreshResult {

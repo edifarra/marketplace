@@ -3,6 +3,13 @@ const BRT_OFFSET_MS = 3 * 60 * 60 * 1000;
 const MINIMUM = Date.parse("2026-10-01T03:00:00.000Z");
 const MAX_CHUNK_MS = 31 * BRT_DAY_MS;
 const REQUIRED_SOURCES = ["mp_settlement_report", "mp_payments"] as const;
+const IMPORTER_ACCOUNTS: Record<string, string> = { "ML-ED": "ML-ED", "ML-GI": "ML-GI", "ML-MEI": "ML MEI" };
+
+export function importerAccountName(account: string) {
+  const mapped = IMPORTER_ACCOUNTS[account];
+  if (!mapped) throw new Error("Invalid Mercado Livre account");
+  return mapped;
+}
 
 type Run = {
   status: string;

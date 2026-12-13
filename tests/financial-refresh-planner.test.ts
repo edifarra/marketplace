@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { planFinancialRefresh } from "../lib/financial-refresh-planner";
+import { importerAccountName, planFinancialRefresh } from "../lib/financial-refresh-planner";
 
 const base = Date.parse("2026-10-01T03:00:00.000Z");
 const now = Date.parse("2026-12-13T20:00:00.000Z");
@@ -13,6 +13,11 @@ function run(account: string, source: string, start: string, end: string, status
 }
 
 describe("financial refresh planning", () => {
+  it("maps the public ML-MEI label to the importer's configured account name", () => {
+    assert.equal(importerAccountName("ML-MEI"), "ML MEI");
+    assert.throws(() => importerAccountName("SP-ED"));
+  });
+
   it("validates individual and combined Mercado Livre account selections", () => {
     for (const accounts of [["ML-ED"], ["ML-GI"], ["ML-MEI"], ["ML-ED", "ML-GI", "ML-MEI"]]) {
       assert.deepEqual(planFinancialRefresh({ accounts, start: null, end: null, runs: [], now }).accounts, accounts);

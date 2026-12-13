@@ -1,18 +1,11 @@
 {
   "schemaVersion": 1,
-  "base": "67aab4cb9f58d95a0a127d2531350fc8812055a3",
+  "base": "e626e62d3174a7b35b0f944abe1c6f0ea3191490",
   "files": [
     ".smart-deploy-plan.json",
-    "docs/financial-refresh-worker.md",
     "lib/financial-refresh-planner.ts",
     "lib/financial-refresh-queue.ts",
-    "lib/marketplace-queue-worker.ts",
-    "scripts/import-financial-refresh.mjs",
-    "scripts/marketplace-worker.ts",
-    "scripts/smart-test-runner.mjs",
-    "supabase/migrations/20261213184118_marketplace_worker_financial_refresh.sql",
-    "tests/financial-refresh-planner.test.ts",
-    "tests/financial-refresh-queue-migration.test.mjs"
+    "tests/financial-refresh-planner.test.ts"
   ],
   "dependenciesChanged": false
 }

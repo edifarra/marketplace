@@ -34,6 +34,18 @@ test("publication permission fails closed for missing/null state", () => {
   for (const active of [undefined, null, false]) assert.throws(() => policy.assertMarketplacePublicationAllowed({ active }), /bloqueada/);
 });
 
+test("recovery isolates ML/Shopee accounts even when only one account is selected", () => {
+  const ml = { id: "ml-ed", marketplace: "mercado_livre", seller_id: "123" };
+  const shopee = { id: "sp-ed", marketplace: "shopee", shop_id: "456" };
+  assert.equal(policy.recoveryRecordBelongsToAccount(ml, { marketplace_account_id: "ml-gi", user_id: "123" }), false);
+  assert.equal(policy.recoveryRecordBelongsToAccount(ml, { notification: { user_id: 123 } }), true);
+  assert.equal(policy.recoveryRecordBelongsToAccount(ml, { user_id: "999" }), false);
+  assert.equal(policy.recoveryRecordBelongsToAccount(ml, {}), false);
+  assert.equal(policy.recoveryRecordBelongsToAccount(shopee, { shop_id: 456 }), true);
+  assert.equal(policy.recoveryRecordBelongsToAccount(shopee, { data: { shop_id: "999" } }), false);
+  assert.equal(policy.recoveryRecordBelongsToAccount(shopee, { marketplace_account_id: "sp-ed" }), true);
+});
+
 test("queued ML/Shopee creation rechecks current state before publishing", async () => {
   let published = 0;
   const account = { id: "account", active: false, shop_id: "123" };

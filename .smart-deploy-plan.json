@@ -26,6 +26,8 @@
     "lib/shopee-chat-management.ts",
     "lib/shopee.ts",
     "lib/telegram-notifications.ts",
+    "package-lock.json",
+    "package.json",
     "scripts/audit-marketplace-moderations.cjs",
     "scripts/audit-marketplace-sales-30d.mjs",
     "scripts/audit-mercado-livre-sales-30d.mjs",
@@ -44,5 +46,5 @@
     "tests/shopee-chat-management-sql.test.mjs",
     "tests/tiny-retired-links.test.ts"
   ],
-  "dependenciesChanged": false
+  "dependenciesChanged": true
 }

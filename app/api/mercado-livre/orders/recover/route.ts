@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getOperationalMercadoLivreAccounts, listRecentMercadoLivreOrders } from "@/lib/mercado-livre";
 import { processMercadoLivreOrder } from "@/lib/mercado-livre-orders";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { recoveryRecordBelongsToAccount } from "@/lib/marketplace-account-policy";
 
 export const maxDuration = 60;
 
@@ -31,7 +32,7 @@ async function recoverOrders(request: NextRequest) {
     }
 
     const pending = await supabaseAdmin().from("marketplace_activities")
-      .select("order_id")
+      .select("order_id,raw_payload")
       .eq("marketplace", "mercado_livre").in("status", ["received", "error"])
       .not("order_id", "is", null).limit(50).throwOnError();
     const stale = await supabaseAdmin().from("venda")
@@ -45,11 +46,12 @@ async function recoverOrders(request: NextRequest) {
     for (const account of accounts) {
       const recent = await listRecentMercadoLivreOrders(account, limit);
       const orderIds = new Set(recent.map((order) => String(order.id)));
-      for (const row of pending.data || []) orderIds.add(String(row.order_id));
+      for (const row of pending.data || []) {
+        if (recoveryRecordBelongsToAccount(account, (row.raw_payload || {}) as Record<string, any>)) orderIds.add(String(row.order_id));
+      }
       for (const sale of stale.data || []) {
         const raw = (sale.raw_data || {}) as Record<string, any>;
-        const accountId = String(raw.marketplace_account_id || "");
-        if (!accountId || accountId === account.id || accounts.length === 1) orderIds.add(String(sale.order_id));
+        if (recoveryRecordBelongsToAccount(account, raw)) orderIds.add(String(sale.order_id));
       }
       const processed: Array<Record<string, unknown>> = [];
       for (const orderId of orderIds) {

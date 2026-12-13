@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getOperationalShopeeAccounts } from "@/lib/shopee";
 import { listRecentlyUpdatedShopeeOrders, processShopeeOrderSynchronized } from "@/lib/shopee-orders";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { recoveryRecordBelongsToAccount } from "@/lib/marketplace-account-policy";
 
 export const maxDuration = 60;
 
@@ -39,8 +40,7 @@ async function recoverOrders(request: NextRequest) {
       const orderIds = new Set(refs.map((row) => String(row.order_sn || row.ordersn || "")).filter(Boolean));
       for (const sale of stale.data || []) {
         const raw = (sale.raw_data || {}) as Record<string, any>;
-        const accountId = String(raw.marketplace_account_id || "");
-        if (!accountId || accountId === account.id || accounts.length === 1) orderIds.add(String(sale.order_id));
+        if (recoveryRecordBelongsToAccount(account, raw)) orderIds.add(String(sale.order_id));
       }
       const processed: Array<Record<string, unknown>> = [];
       for (const orderSn of orderIds) {

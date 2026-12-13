@@ -17,6 +17,7 @@ import { caseReference, normalizeCase } from "./marketplace-case-domain";
 import { persistCaseObservation, processCaseAndOrders, processNewCaseEvent } from "./marketplace-cases";
 import { enrichMercadoLivreClaim, enrichShopeeReturn } from "./marketplace-case-enrichment";
 import { processCaseReconciliation } from "./marketplace-case-reconciliation";
+import { launchFinancialRefreshActivity } from "./financial-refresh-queue";
 
 const SHOPEE_ORDER_PUSH_CODES = new Set([3, 4, 15, 29, 30, 37, 47]);
 const SHOPEE_ACCOUNT_PUSH_CODES = new Set([1, 2, 12]);
@@ -26,9 +27,10 @@ const MERCADO_LIVRE_MODERATION_SUB_STATUSES = new Set([
 ]);
 const MERCADO_LIVRE_MODERATION_TAGS = new Set(["moderation_penalty", "poor_quality_thumbnail"]);
 
-export async function processMarketplaceQueue(limit = 10) {
+export async function processMarketplaceQueue(limit = 10, options: { includeFinancialRefresh?: boolean } = {}) {
   const claim = await supabaseAdmin().rpc("claim_marketplace_activity_queue", {
-    p_limit: Math.min(Math.max(limit, 1), 50)
+    p_limit: Math.min(Math.max(limit, 1), 50),
+    p_include_financial_refresh: options.includeFinancialRefresh === true
   });
   if (claim.error) throw new Error(`Falha ao capturar fila: ${claim.error.message}`);
 
@@ -36,7 +38,9 @@ export async function processMarketplaceQueue(limit = 10) {
   const results: Array<Record<string, unknown>> = [];
   for (const activity of activities) {
     try {
-      const result = activity.event_type === "case_reconcile"
+      const result = activity.event_type === "financial_refresh"
+        ? launchFinancialRefreshActivity(activity)
+        : activity.event_type === "case_reconcile"
         ? await completeQueuedActivity(String(activity.id), "Reconciliação local do caso concluída.", await processCaseReconciliation(activity))
         : activity.marketplace === "shopee"
         ? await processShopeeActivity(activity)

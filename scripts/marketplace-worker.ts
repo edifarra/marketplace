@@ -99,7 +99,7 @@ export async function runMarketplaceWorker() {
         lastConversationSyncAt = Date.now();
         log("marketplace_conversation_reconciliation_completed", { sync, claims });
       }
-      const result = await processMarketplaceQueue(batchSize);
+      const result = await processMarketplaceQueue(batchSize, { includeFinancialRefresh: true });
       const outgoing = await processOutgoingActivities(batchSize);
       let caseChecksPending = false;
       // Webhooks/outgoing operations are drained before leased hourly safety reads.

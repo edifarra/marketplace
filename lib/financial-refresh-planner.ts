@@ -1,0 +1,61 @@
+const BRT_DAY_MS = 24 * 60 * 60 * 1000;
+const BRT_OFFSET_MS = 3 * 60 * 60 * 1000;
+const MINIMUM = Date.parse("2026-10-01T03:00:00.000Z");
+const MAX_CHUNK_MS = 31 * BRT_DAY_MS;
+const REQUIRED_SOURCES = ["mp_settlement_report", "mp_payments"] as const;
+
+type Run = {
+  status: string;
+  summary?: { accounts?: Array<{ account: string; sources?: Array<Record<string, any>> }> };
+};
+
+export function planFinancialRefresh(input: {
+  accounts: string[]; start: string | null; end: string | null; runs: Run[]; now?: number;
+}) {
+  const { accounts, start, end, runs, now = Date.now() } = input;
+  if (!Array.isArray(accounts) || !accounts.length || accounts.some(a => !["ML-ED", "ML-GI", "ML-MEI"].includes(a)) || new Set(accounts).size !== accounts.length)
+    throw new Error("Invalid Mercado Livre accounts");
+  const explicit = Boolean(start || end);
+  if (explicit && (!start || !end)) throw new Error("Both start and end are required for a fixed period");
+  const endMs = explicit ? Date.parse(end!) : now;
+  if (!Number.isFinite(endMs) || endMs > now || endMs <= MINIMUM) throw new Error("Invalid financial refresh end");
+
+  const startMs = explicit ? Date.parse(start!) : provenIncrementalStart(accounts, runs);
+  if (!Number.isFinite(startMs) || startMs < MINIMUM || startMs >= endMs) throw new Error("Invalid financial refresh start");
+  if (explicit && (startMs - BRT_OFFSET_MS) % BRT_DAY_MS !== 0) throw new Error("Start must be BRT midnight");
+
+  const periods: Array<{ start: string; end: string }> = [];
+  for (let cursor = startMs; cursor < endMs;) {
+    const next = Math.min(cursor + MAX_CHUNK_MS, endMs);
+    periods.push({ start: new Date(cursor).toISOString(), end: new Date(next).toISOString() });
+    cursor = next;
+  }
+  return { accounts, mode: explicit ? "period" : "incremental", requested: { start: explicit ? new Date(startMs).toISOString() : null, end: new Date(endMs).toISOString() }, periods };
+}
+
+function provenIncrementalStart(accounts: string[], runs: Run[]) {
+  const accountCoverage = accounts.map(account => Math.min(...REQUIRED_SOURCES.map(source => contiguousEnd(account, source, runs))));
+  const coverageEnd = Math.min(...accountCoverage);
+  if (coverageEnd <= MINIMUM) return MINIMUM;
+  const overlapped = Math.max(MINIMUM, coverageEnd - 7 * BRT_DAY_MS);
+  return Math.floor((overlapped - BRT_OFFSET_MS) / BRT_DAY_MS) * BRT_DAY_MS + BRT_OFFSET_MS;
+}
+
+function contiguousEnd(account: string, source: string, runs: Run[]) {
+  const intervals: Array<[number, number]> = [];
+  for (const run of runs) {
+    if (run.status !== "complete") continue;
+    const accountSummary = run.summary?.accounts?.find(item => item.account === account);
+    const result = accountSummary?.sources?.find(item => item.source === source);
+    if (!result || result.status !== "complete" || result.coverageWarning || !result.coverage?.start || !result.coverage?.end) continue;
+    const start = Date.parse(result.coverage.start), end = Date.parse(result.coverage.end);
+    if (Number.isFinite(start) && Number.isFinite(end) && start <= end) intervals.push([start, end]);
+  }
+  intervals.sort((a, b) => a[0] - b[0]);
+  let cursor = MINIMUM;
+  for (const [start, end] of intervals) {
+    if (start > cursor + 1000) break;
+    if (end > cursor) cursor = end;
+  }
+  return cursor;
+}

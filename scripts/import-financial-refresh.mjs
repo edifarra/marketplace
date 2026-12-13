@@ -7,7 +7,7 @@ import { refreshPeriod,refreshRows,reportMatches,planRefresh } from './financial
 
 nextEnv.loadEnvConfig(process.cwd(), false, { info() {}, error() {} });
 const args = process.argv.slice(2);
-if (args.some(a => !['--write','--generate-reports','--dry-run','--replay-check'].includes(a) && !a.startsWith('--start=') && !a.startsWith('--end=') && !a.startsWith('--report=') && !a.startsWith('--accounts='))) throw new Error('Unknown argument');
+if (args.some(a => !['--write','--generate-reports','--dry-run','--replay-check'].includes(a) && !a.startsWith('--start=') && !a.startsWith('--end=') && !a.startsWith('--report=') && !a.startsWith('--accounts=') && !a.startsWith('--run-id='))) throw new Error('Unknown argument');
 const write = args.includes('--write');
 if (write && args.includes('--dry-run')) throw new Error('Choose write or dry-run');
 if (args.includes('--generate-reports') && !write) throw new Error('Report creation requires --write');
@@ -16,7 +16,9 @@ const reportPath = args.find(a=>a.startsWith('--report='))?.slice(9);
 const selectedAccounts = args.find(a=>a.startsWith('--accounts='))?.slice(11).split(',');
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 if (new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).hostname !== 'ukfefrdaivqzxeeknmqr.supabase.co') throw new Error('Unexpected Supabase project');
-const runId = randomUUID();
+const requestedRunId = args.find(a=>a.startsWith('--run-id='))?.slice(9);
+if (requestedRunId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedRunId)) throw new Error('Invalid run ID');
+const runId = requestedRunId || randomUUID();
 let pendingRows = [];
 const summary = { runId, mode: write ? 'write' : 'dry-run', window, accounts: [], collectorVersion: '3-ml-refresh' };
 const { data: accounts, error } = await db.from('config_marketplace_accounts').select('id,name,marketplace,active,access_token,token_expires_at,seller_id,account_id');
@@ -44,7 +46,7 @@ async function request(a, source, path, params = {}, method = 'GET', body, retry
   let json; try { json = parseLossless(text); } catch { /* CSV/binary report: exact bytes are retained. */ }
   const ok = response.ok && !json?.error;
   if (!ok && method === 'GET' && retry && [401,403].includes(response.status) && await reloadToken(a)) return request(a, source, path, params, method, body, false, metadata);
-  if (!ok) throw new Error(`${source} ${path}: HTTP ${response.status}; ${json?.error || json?.message || 'non-JSON error'}`);
+  if (!ok) throw new Error(`${source} ${path}: HTTP ${response.status}`);
   return { json, text, evidence };
 }
 async function reloadToken(account) {
@@ -67,7 +69,7 @@ async function save(a, source, semantic, externalId, date, dateBasis, currency, 
   return { eligible: 1, inserted, entryId:write ? row.id : null };
 }
 async function task(accountSummary, label, work) {
-  const result = { source: label, eligible: 0, inserted: 0, excluded: 0, requests: 0 };
+  const result = { source: label, coverage: window, eligible: 0, inserted: 0, excluded: 0, requests: 0 };
   accountSummary.sources.push(result);
   try { await work(result); result.status = 'complete'; }
   catch (e) { result.status = 'blocked'; result.error = e.message; pendingRows = []; result.selectedEntryIds = []; }

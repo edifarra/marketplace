@@ -1,3 +1,4 @@
+import { assertMarketplacePublicationAllowed } from "./marketplace-account-policy";
 import { activeTinyProductId } from "./tiny-product-link";
 import { supabaseAdmin } from "./supabase-admin";
 import { prepareMarketplaceImages } from "./prepare-marketplace-images";
@@ -28,6 +29,11 @@ export type OutgoingActivityInput = {
 
 export async function enqueueOutgoingActivity(input: OutgoingActivityInput) {
   const db = supabaseAdmin();
+  if (input.activityType === "listing_create" && input.destination !== "tiny") {
+    const account = await db.from("config_marketplace_accounts").select("active")
+      .eq("id", input.accountId || "").eq("marketplace", input.destination).single().throwOnError();
+    assertMarketplacePublicationAllowed(account.data);
+  }
   const deduplicationKey = stockDeduplicationKey(input);
   if (deduplicationKey) {
     const duplicate = await db.from("outgoing_marketplace_activities").select("id")
@@ -649,6 +655,7 @@ async function createAndConfirmShopee(activity: Record<string, any>) {
     const logistics = await client.getLogisticsChannels(token, shopId);
     const logisticInfo = (logistics.response?.logistics_channel_list || []).filter((entry: any) => entry.enabled)
       .map((entry: any) => ({ logistic_id: Number(entry.logistics_channel_id), enabled: true }));
+    await assertPublicationStillAllowed(activity);
     const created = await client.createProduct(token, shopId, {
       ...(activity.requested_data?.payload || {}), image: { image_id_list: imageIds }, logistic_info: logisticInfo
     });
@@ -694,6 +701,7 @@ async function createAndConfirmMercadoLivre(activity: Record<string, any>) {
       upsertMercadoLivreTextAttribute(attributes, "BOARD_CODE", product.data?.board_code);
       payload.attributes = attributes;
     }
+    await assertPublicationStillAllowed(activity);
     const created = await mlApi("/items", token, "POST", payload);
     listingId = String(created.id || "");
     if (!listingId) throw new Error("Mercado Livre nao retornou o ID do anuncio.");
@@ -915,4 +923,10 @@ export async function processMercadoLivrePhotoCheck(db: ReturnType<typeof supaba
 
 async function history(activityId: string, attempt: number, stage: string, status: string, details: Record<string, unknown>) {
   await supabaseAdmin().from("outgoing_marketplace_activity_history").insert({ activity_id: activityId, attempt, stage, status, details });
+}
+
+async function assertPublicationStillAllowed(activity: Record<string, any>) {
+  const result = await supabaseAdmin().from("config_marketplace_accounts").select("active")
+    .eq("id", activity.marketplace_account_id).eq("marketplace", activity.destination).single().throwOnError();
+  assertMarketplacePublicationAllowed(result.data);
 }

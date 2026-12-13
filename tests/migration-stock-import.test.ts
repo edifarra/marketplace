@@ -1,3 +1,4 @@
+import * as accountPolicy from "../lib/marketplace-account-policy";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadPage } from "./helpers/page-harness";
@@ -40,9 +41,9 @@ function fixture(existing = false, mode: string | null = "TINY", links = true) {
   } };
   const forbiddenTiny = () => { tinyCalls++; throw new Error("Tiny must not be called"); };
   const mocks: Record<string, any> = {
-    "./supabase-admin": { supabaseAdmin: () => db },
-    "./mercado-livre": { isMercadoLivreInactive: () => false, getActiveMercadoLivreAccounts: async () => [] },
-    "./shopee": { getActiveShopeeAccounts: async () => [] },
+    "./marketplace-account-policy": accountPolicy, "./supabase-admin": { supabaseAdmin: () => db },
+    "./mercado-livre": { isMercadoLivreInactive: () => false, getOperationalMercadoLivreAccounts: async () => [] },
+    "./shopee": { getOperationalShopeeAccounts: async () => [] },
     "./tiny": { findTinyProductBySku: forbiddenTiny, getTinyProductSnapshot: forbiddenTiny },
     "./product-integration-status": { reconcileProductIntegrationStatus: async () => true, clearTinyLink: forbiddenTiny },
     "./marketplace-attributes": { ensureProductMarketplaceCategoryFallbacks: async () => {} },

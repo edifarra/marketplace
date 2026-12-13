@@ -5,10 +5,10 @@ loadEnvConfig(process.cwd());
 
 async function main() {
   const { supabaseAdmin } = await import("../lib/supabase-admin");
-  const { getActiveMercadoLivreAccounts, getMercadoLivreItem } = await import("../lib/mercado-livre");
+  const { getOperationalMercadoLivreAccounts, getMercadoLivreItem } = await import("../lib/mercado-livre");
   const db = supabaseAdmin();
   const apply = process.argv.includes("--apply");
-  const accounts = await getActiveMercadoLivreAccounts();
+  const accounts = await getOperationalMercadoLivreAccounts();
   const { data: listings } = await db.from("listings")
     .select("*,products(sku,title)").eq("marketplace", "mercado_livre")
     .is("marketplace_account_id", null).not("external_listing_id", "is", null).throwOnError();

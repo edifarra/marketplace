@@ -1,3 +1,4 @@
+import { isOperationalMarketplaceAccount } from "./marketplace-account-policy";
 import { refreshMarketplaceAccountToken } from "./marketplace-token-refresh";
 import { createShopeeClient, getShopeeOAuthConfig } from "./shopee-oauth";
 import { supabaseAdmin } from "./supabase-admin";
@@ -32,7 +33,7 @@ export type ShopeeInventoryItem = {
   rawData: Record<string, unknown>;
 };
 
-export async function getActiveShopeeAccounts() {
+export async function getOperationalShopeeAccounts() {
   const data = await selectMarketplaceAccounts(
     "id,name,marketplace,active,shop_id,account_id,access_token,refresh_token,token_expires_at,status,client_id,client_secret,redirect_uri,api_base_url"
   );
@@ -211,7 +212,6 @@ async function selectMarketplaceAccounts(columns: string) {
       .from("config_marketplace_accounts")
       .select(selectedColumns.join(","))
       .eq("marketplace", "shopee")
-      .eq("active", true)
       .order("name");
 
     if (!result.error) {
@@ -230,15 +230,7 @@ async function selectMarketplaceAccounts(columns: string) {
 }
 
 function isConnectedAccount(account: ShopeeAccountConfig) {
-  if (!account.active) {
-    return false;
-  }
-
-  if (account.status === "disconnected" || account.status === "inactive") {
-    return false;
-  }
-
-  return Boolean(account.access_token || account.refresh_token);
+  return isOperationalMarketplaceAccount(account);
 }
 
 function extractMissingColumn(message: string) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveShopeeAccounts } from "@/lib/shopee";
+import { getOperationalShopeeAccounts } from "@/lib/shopee";
 import { listRecentlyUpdatedShopeeOrders, processShopeeOrderSynchronized } from "@/lib/shopee-orders";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
@@ -21,7 +21,7 @@ async function recoverOrders(request: NextRequest) {
   try {
     const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
     const hours = Math.min(Math.max(Number(body.hours || request.nextUrl.searchParams.get("hours") || 72), 1), 360);
-    const accounts = await getActiveShopeeAccounts();
+    const accounts = await getOperationalShopeeAccounts();
     if (!accounts.length) return NextResponse.json({ error: "Nenhuma conta Shopee ativa encontrada." }, { status: 404 });
 
     // Inclui explicitamente as vendas presas em "Pronta para envio", mesmo que

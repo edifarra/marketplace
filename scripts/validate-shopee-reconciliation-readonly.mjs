@@ -278,7 +278,7 @@ export async function runValidation() {
   };
   const accountResult = await db.from("config_marketplace_accounts")
     .select("id,name,account_id,shop_id,access_token,token_expires_at,client_id,client_secret,api_base_url,status")
-    .eq("marketplace", "shopee").eq("active", true).order("name").throwOnError();
+    .eq("marketplace", "shopee").order("name").throwOnError();
   report.totals.approximatePayloadBytes += approximateBytes(accountResult.data || []);
   const accounts = accountResult.data || [];
   report.totals.accountsFound = accounts.length;

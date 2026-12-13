@@ -1,12 +1,13 @@
+import { isOperationalMarketplaceAccount } from "./marketplace-account-policy";
 import {
-  getActiveMercadoLivreAccounts,
+  getOperationalMercadoLivreAccounts,
   isMercadoLivreInactive,
   listMercadoLivreInventory,
   removeMercadoLivreListing,
   updateMercadoLivreStock
 } from "./mercado-livre";
 import {
-  getActiveShopeeAccounts,
+  getOperationalShopeeAccounts,
   listShopeeInventory
 } from "./shopee";
 import { supabaseAdmin } from "./supabase-admin";
@@ -244,8 +245,8 @@ export async function updateDivergentStockByLowest(sku: string) {
 async function syncActiveMarketplaceInventory() {
   const errors: string[] = [];
   const accounts = [
-    ...await readMarketplaceAccounts(getActiveMercadoLivreAccounts, "Mercado Livre", errors),
-    ...await readMarketplaceAccounts(getActiveShopeeAccounts, "Shopee", errors)
+    ...await readMarketplaceAccounts(getOperationalMercadoLivreAccounts, "Mercado Livre", errors),
+    ...await readMarketplaceAccounts(getOperationalShopeeAccounts, "Shopee", errors)
   ];
 
   for (const account of accounts) {
@@ -304,7 +305,6 @@ async function selectMarketplaceAccounts(columns: string) {
     const result = await supabaseAdmin()
       .from("config_marketplace_accounts")
       .select(selectedColumns.join(","))
-      .eq("active", true)
       .order("name");
 
     if (!result.error) {
@@ -323,15 +323,7 @@ async function selectMarketplaceAccounts(columns: string) {
 }
 
 function isConnectedAccount(account: MarketplaceAccount) {
-  if (!account.active) {
-    return false;
-  }
-
-  if (account.status === "disconnected" || account.status === "inactive") {
-    return false;
-  }
-
-  return Boolean(account.access_token || account.refresh_token);
+  return isOperationalMarketplaceAccount(account);
 }
 
 function extractMissingColumn(message: string) {

@@ -46,7 +46,7 @@ export async function recoverTemporaryImagesWhenCloudinaryIsUnavailable(
     .eq("existe_no_marketplace", true)
     .not("marketplace_product_id", "is", null)
     .throwOnError(),
-    db.from("config_marketplace_accounts").select("id,marketplace,name,created_at").eq("active", true).throwOnError()
+    db.from("config_marketplace_accounts").select("id,marketplace,name,created_at").throwOnError()
   ]);
   const accountOrder = new Map(orderMarketplaceAccounts(accountsResult.data || []).map((account, index) => [String(account.id), index]));
   const ordered = [...(linksResult.data || [])]

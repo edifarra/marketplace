@@ -6,7 +6,7 @@ import {
   getValidMercadoLivreAccessToken
 } from "@/lib/mercado-livre";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { getActiveShopeeAccounts, getValidShopeeAccessToken } from "@/lib/shopee";
+import { getOperationalShopeeAccounts, getValidShopeeAccessToken } from "@/lib/shopee";
 import { createShopeeClient, getShopeeOAuthConfig } from "@/lib/shopee-oauth";
 
 export const dynamic = "force-dynamic";
@@ -110,7 +110,7 @@ async function shopeeLabel(sale: Record<string, any>) {
     }, { status: 409 });
   }
   const accountId = String(raw.marketplace_account_id || "");
-  const accounts = await getActiveShopeeAccounts();
+  const accounts = await getOperationalShopeeAccounts();
   const account = accounts.find((item) => item.id === accountId)
     || (accounts.length === 1 ? accounts[0] : null);
   if (!account) throw new Error("Conta Shopee da venda não encontrada.");

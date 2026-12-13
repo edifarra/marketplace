@@ -22,7 +22,7 @@ export default async function SentActivities({ searchParams }: { searchParams?: 
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
   const [activities, accounts, monthRows] = await Promise.all([
     query.order("created_at", { ascending: false }).range(from, from + PAGE_SIZE - 1),
-    db.from("config_marketplace_accounts").select("id,name,nickname,marketplace").eq("active", true).order("name"),
+    db.from("config_marketplace_accounts").select("id,name,nickname,marketplace").order("name"),
     db.from("outgoing_marketplace_activities").select("status").gte("created_at", monthStart.toISOString())
   ]);
   const total = activities.count || 0, pages = Math.max(1, Math.ceil(total / PAGE_SIZE)), rows = activities.data || [];

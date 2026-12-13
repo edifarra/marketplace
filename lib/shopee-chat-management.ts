@@ -1,7 +1,7 @@
 import "server-only";
 import { getCurrentUser } from "./auth";
 import { supabaseAdmin } from "./supabase-admin";
-import { getActiveShopeeAccounts, getValidShopeeAccessToken } from "./shopee";
+import { getOperationalShopeeAccounts, getValidShopeeAccessToken } from "./shopee";
 import { createShopeeClient, getShopeeOAuthConfig } from "./shopee-oauth";
 import { assertShopeeChatReceipt, validShopeeMessageId } from "./shopee-chat-management-state";
 
@@ -35,7 +35,7 @@ export async function executeShopeeConversationAction(activity: Record<string, a
     .eq("id", activity.id).single().throwOnError()).data?.confirmed_data;
   let receipt = saved?.shopeeChatReceipt;
   if (!receipt) {
-    const account = (await getActiveShopeeAccounts()).find(item => item.id === conversation.marketplace_account_id);
+    const account = (await getOperationalShopeeAccounts()).find(item => item.id === conversation.marketplace_account_id);
     if (!account) throw new Error("Conta Shopee ativa da conversa não encontrada.");
     const shopId = account.shop_id || account.account_id;
     if (!shopId) throw new Error("Shop ID da Shopee não configurado.");

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveMercadoLivreAccounts, listRecentMercadoLivreOrders } from "@/lib/mercado-livre";
+import { getOperationalMercadoLivreAccounts, listRecentMercadoLivreOrders } from "@/lib/mercado-livre";
 import { processMercadoLivreOrder } from "@/lib/mercado-livre-orders";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
@@ -22,7 +22,7 @@ async function recoverOrders(request: NextRequest) {
     const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
     const requestedAccount = String(body.account || request.nextUrl.searchParams.get("account") || "").toLowerCase();
     const limit = Math.min(Math.max(Number(body.limit || request.nextUrl.searchParams.get("limit") || 25), 1), 50);
-    const activeAccounts = await getActiveMercadoLivreAccounts();
+    const activeAccounts = await getOperationalMercadoLivreAccounts();
     const accounts = requestedAccount
       ? activeAccounts.filter((item) => item.name.toLowerCase() === requestedAccount)
       : activeAccounts;

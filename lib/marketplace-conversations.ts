@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "./auth";
 import {
   answerMercadoLivreQuestion,
-  getActiveMercadoLivreAccounts,
+  getOperationalMercadoLivreAccounts,
   getMercadoLivreAccountById,
   getMercadoLivreOrder,
   getMercadoLivrePack,
@@ -19,7 +19,7 @@ import {
 import { canonicalMercadoLivreConversationId, classifyMercadoLivrePostSaleOwnership, MLB_MESSAGING_AGENT_ID, normalizeMercadoLivrePostSale, parseMercadoLivreConversationPath } from "./mercado-livre-post-sale";
 import { mercadoLivrePostSaleRevision, mercadoLivreQuestionRevision } from "./mercado-livre-conversation-reconciliation";
 import { reconcilePendingMercadoLivreQuestions, PendingMercadoLivreQuestion } from "./mercado-livre-question-reconciliation";
-import { getActiveShopeeAccounts, getValidShopeeAccessToken, ShopeeAccountConfig } from "./shopee";
+import { getOperationalShopeeAccounts, getValidShopeeAccessToken, ShopeeAccountConfig } from "./shopee";
 import { createShopeeClient, getShopeeOAuthConfig } from "./shopee-oauth";
 import { enqueueOutgoingActivity } from "./outgoing-activities";
 import {
@@ -93,7 +93,7 @@ type PreparedShopeeConversation = {
 
 export async function syncAllMarketplaceConversations() {
   const results: Array<Record<string, unknown>> = [];
-  for (const account of await getActiveMercadoLivreAccounts()) {
+  for (const account of await getOperationalMercadoLivreAccounts()) {
     try {
       const sellerId = account.seller_id || account.account_id;
       if (!sellerId) continue;
@@ -105,7 +105,7 @@ export async function syncAllMarketplaceConversations() {
       results.push({ account: account.name, marketplace: "mercado_livre", ok: false, error: safeError(error) });
     }
   }
-  for (const account of await getActiveShopeeAccounts()) {
+  for (const account of await getOperationalShopeeAccounts()) {
     try {
       const count = await syncShopeeConversationList(account);
       results.push({ account: account.name, marketplace: "shopee", count, ok: true });
@@ -118,7 +118,7 @@ export async function syncAllMarketplaceConversations() {
 
 export async function syncMercadoLivreUnreadPostSaleConversations() {
   const results = [];
-  for (const account of await getActiveMercadoLivreAccounts()) {
+  for (const account of await getOperationalMercadoLivreAccounts()) {
     try { results.push({ account: account.name, count: await syncMercadoLivreUnreadPostSale(account), ok: true }); }
     catch (error) { results.push({ account: account.name, ok: false, error: safeError(error) }); }
   }
@@ -131,7 +131,7 @@ export async function syncMercadoLivreConversationsIncremental() {
 
 async function syncMercadoLivreConversationsIncrementalWithCache(cache: ReconciliationRoundCache) {
   const results = [];
-  for (const account of await getActiveMercadoLivreAccounts()) {
+  for (const account of await getOperationalMercadoLivreAccounts()) {
     try {
       results.push({ account: account.name, ...(await syncMercadoLivreAccountIncremental(account, cache)), ok: true });
     } catch (error) {
@@ -145,7 +145,7 @@ export async function syncMarketplaceConversationsSafetyNet() {
   const cache = createReconciliationRoundCache();
   const mercadoLivre = await syncMercadoLivreConversationsIncrementalWithCache(cache);
   const shopee = [];
-  for (const account of await getActiveShopeeAccounts()) {
+  for (const account of await getOperationalShopeeAccounts()) {
     try {
       shopee.push({ account: account.name, ...(await syncShopeeConversationsIncremental(account, cache)), ok: true });
     } catch (error) {
@@ -192,7 +192,7 @@ export async function processMercadoLivreConversationNotification(activity: Reco
 
 export async function processShopeeConversationNotification(payload: Record<string, any>) {
   const shopId = String(payload.shop_id || payload.data?.shop_id || "");
-  const accounts = await getActiveShopeeAccounts();
+  const accounts = await getOperationalShopeeAccounts();
   const account = accounts.find(item => String(item.shop_id || item.account_id || "") === shopId);
   if (!account) throw new Error(`Conta Shopee ${shopId || "não informada"} não encontrada.`);
   const { conversationId, path: conversationIdPath } = extractShopeeConversationId(payload);
@@ -286,7 +286,7 @@ export async function executeConversationReply(activity: Record<string, any>) {
       remote = await sendMercadoLivrePostSaleMessage({ packId, sellerId, recipientId, text }, account);
     }
   } else {
-    const accounts = await getActiveShopeeAccounts();
+    const accounts = await getOperationalShopeeAccounts();
     const account = accounts.find(item => item.id === conversation.marketplace_account_id);
     if (!account) throw new Error("Conta Shopee da conversa não encontrada.");
     const shopId = account.shop_id || account.account_id;
@@ -1292,7 +1292,7 @@ async function loadMercadoLivreBuyer(account: Account, buyerId: string, cache?: 
 
 async function findMercadoLivreAccount(userId: unknown) {
   const wanted = String(userId || "");
-  const account = (await getActiveMercadoLivreAccounts()).find(item => [item.seller_id, item.account_id].some(id => String(id || "") === wanted));
+  const account = (await getOperationalMercadoLivreAccounts()).find(item => [item.seller_id, item.account_id].some(id => String(id || "") === wanted));
   if (!account) throw new Error(`Conta Mercado Livre ${wanted || "não informada"} não encontrada.`);
   return account as Account;
 }

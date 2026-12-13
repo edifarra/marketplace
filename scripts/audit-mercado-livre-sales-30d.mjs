@@ -14,7 +14,7 @@ const until = new Date();
 const recover = process.argv.includes("--recover");
 const { data: accounts, error } = await db.from("config_marketplace_accounts")
   .select("id,name,nickname,seller_id,account_id,access_token,refresh_token,token_expires_at,client_id,client_secret")
-  .eq("marketplace", "mercado_livre").eq("active", true);
+  .eq("marketplace", "mercado_livre");
 if (error) throw error;
 
 const sourceOrders = new Map();

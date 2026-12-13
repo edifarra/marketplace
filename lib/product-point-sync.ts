@@ -1,8 +1,8 @@
 import { activeTinyProductId } from "./tiny-product-link";
-import { getActiveMercadoLivreAccounts, listMercadoLivreInventory } from "./mercado-livre";
+import { getOperationalMercadoLivreAccounts, listMercadoLivreInventory } from "./mercado-livre";
 import { upsertMarketplaceItem } from "./migration-stock";
 import { importMarketplaceSku } from "./migration-stock";
-import { getActiveShopeeAccounts, listShopeeInventory } from "./shopee";
+import { getOperationalShopeeAccounts, listShopeeInventory } from "./shopee";
 import { supabaseAdmin } from "./supabase-admin";
 import { findTinyProductBySku, getTinyProductSnapshot } from "./tiny";
 import { clearTinyLink, isTinyNotFoundError, reconcileProductIntegrationStatus } from "./product-integration-status";
@@ -107,7 +107,7 @@ async function synchronizeTinyProduct(productId: string, sku: string, currentTin
 }
 
 async function synchronizeMarketplaceListings(productId: string, sku: string, result: PointSyncResult) {
-  const accountGroups = await Promise.allSettled([getActiveMercadoLivreAccounts(), getActiveShopeeAccounts()]);
+  const accountGroups = await Promise.allSettled([getOperationalMercadoLivreAccounts(), getOperationalShopeeAccounts()]);
   const accounts = accountGroups.flatMap((group) => group.status === "fulfilled" ? group.value : []);
   for (const group of accountGroups) {
     if (group.status === "rejected") result.errors.push(`Contas de marketplace: ${errorMessage(group.reason)}`);

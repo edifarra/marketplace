@@ -22,6 +22,8 @@ await db.exec(`insert into marketplace_conversations(id,marketplace,marketplace_
   insert into marketplace_conversation_messages(conversation_id,external_message_id,direction,message_type,sent_at,status)
   values('${conversation}','2439066547202146673','incoming','text',now(),'received');`);
 await db.exec(readFileSync(new URL("../supabase/migrations/20261005202737_shopee_chat_management_queue.sql",import.meta.url),"utf8"));
+await db.exec(readFileSync("supabase/migrations/20261213201148_marketplace_inactive_publication_only.sql","utf8"));
+await db.exec("update config_marketplace_accounts set active=false");
 const row=async()=>(await db.query("select * from marketplace_conversations where id=$1",[conversation])).rows[0];
 const queue=async(action="conversation_read",id="2439066547202146673")=>(await db.query("select enqueue_shopee_conversation_action($1,$2,$3,$4,'Test operator') as id",[conversation,action,id,operator])).rows[0].id;
 const finalize=async id=>{

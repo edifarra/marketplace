@@ -19,7 +19,7 @@ const { data: accounts, error: accountsError } = await db
   .from("config_marketplace_accounts")
   .select("id,name,nickname,shop_id,account_id,client_id,client_secret,access_token,refresh_token,token_expires_at,status")
   .eq("marketplace", "shopee")
-  .eq("active", true);
+  ;
 if (accountsError) throw accountsError;
 
 const summary = { dryRun, periodDays: days, accounts: [], found: 0, inserted: 0, updated: 0, failed: 0, failures: [] };

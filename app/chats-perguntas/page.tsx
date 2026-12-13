@@ -25,7 +25,7 @@ export default async function ChatsQuestionsPage({ searchParams }: { searchParam
     to: String(urlParams?.to || ""), unread: String(urlParams?.unread || "")
   };
   const [accounts, settings] = await Promise.all([
-    db.from("config_marketplace_accounts").select("id,name,nickname,marketplace").eq("active", true).order("name"),
+    db.from("config_marketplace_accounts").select("id,name,nickname,marketplace").order("name"),
     db.from("settings").select("key,value").in("key", ["CHAT_SLA_WITH_PRODUCT_HOURS", "CHAT_SLA_WITHOUT_PRODUCT_HOURS"])
   ]);
   const setting = (key: string, fallback: number) => { const value = settings.data?.find(row => row.key === key)?.value; const number = Number(value); return Number.isFinite(number) && number > 0 ? number : fallback; };

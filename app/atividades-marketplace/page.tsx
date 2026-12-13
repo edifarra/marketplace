@@ -18,7 +18,7 @@ export default async function ActivitiesPage({ searchParams }: { searchParams?: 
     db.from("marketplace_activities")
       .select("id,marketplace,event_type,order_id,description,status,item_count,received_at,attempt_count,next_attempt_at,processing_error,raw_payload,venda(raw_data)")
       .gte("received_at", retentionCutoff).order("received_at", { ascending: false }).limit(5000),
-    db.from("config_marketplace_accounts").select("id,name,nickname,marketplace,seller_id,account_id,shop_id").eq("active", true).order("name")
+    db.from("config_marketplace_accounts").select("id,name,nickname,marketplace,seller_id,account_id,shop_id").order("name")
   ]);
   const accounts = accountResult.data || [];
   const allRows = (activityResult.data || []).map((row) => ({ ...row, resolvedAccountId: resolveActivityAccount(row, accounts) }));

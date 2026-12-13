@@ -25,7 +25,7 @@ async function main() {
   const [products, links, accounts, refreshedMappings, types, brands] = await Promise.all([
     page("products", "id,sku,type_code,brand_code,model,board_code,title,description,product_condition,width,height,length,weight_gross,marketplace_categories,marketplace_attributes"),
     page("product_marketplaces", "product_id,marketplace,marketplace_product_id,marketplace_account_id,raw_data", q => q.eq("existe_no_marketplace", true).not("marketplace_product_id", "is", null)),
-    page("config_marketplace_accounts", "*", q => q.eq("active", true)),
+    page("config_marketplace_accounts", "*"),
     page("marketplace_category_mappings", "*"), page("config_types", "*"), page("config_brands", "code,name")
   ]);
   const typeMap = new Map(types.map(type => [type.code, type])); const brandMap = new Map(brands.map(brand => [brand.code, brand.name]));

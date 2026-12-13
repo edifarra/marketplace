@@ -5,7 +5,7 @@ import {
   getMercadoLivreAccountForNotification
 } from "@/lib/mercado-livre";
 import { createShopeeClient, getShopeeOAuthConfig } from "@/lib/shopee-oauth";
-import { getActiveShopeeAccounts, getValidShopeeAccessToken } from "@/lib/shopee";
+import { getOperationalShopeeAccounts, getValidShopeeAccessToken } from "@/lib/shopee";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 export const dynamic = "force-dynamic";
@@ -59,7 +59,7 @@ async function emitDce(sale: Record<string, any>) {
 async function arrangeShopeeShipment(sale: Record<string, any>) {
   const raw = (sale.raw_data || {}) as Record<string, any>;
   const accountId = String(raw.marketplace_account_id || "");
-  const accounts = await getActiveShopeeAccounts();
+  const accounts = await getOperationalShopeeAccounts();
   const account = accounts.find((item) => item.id === accountId)
     || (accounts.length === 1 ? accounts[0] : null);
   if (!account) throw new Error("Conta Shopee da venda não encontrada.");

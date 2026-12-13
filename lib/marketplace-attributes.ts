@@ -1,5 +1,5 @@
-import { getActiveMercadoLivreAccounts, getValidMercadoLivreAccessToken } from "./mercado-livre";
-import { getActiveShopeeAccounts, getValidShopeeAccessToken } from "./shopee";
+import { getOperationalMercadoLivreAccounts, getValidMercadoLivreAccessToken } from "./mercado-livre";
+import { getOperationalShopeeAccounts, getValidShopeeAccessToken } from "./shopee";
 import { createShopeeClient, getShopeeOAuthConfig } from "./shopee-oauth";
 import { supabaseAdmin } from "./supabase-admin";
 import { getMarketplaceCategoryPath } from "./marketplace-categories";
@@ -42,7 +42,7 @@ export async function syncCategoryAttributes(internalCategory: string) {
 }
 
 async function fetchMercadoLivreDefinitions(categoryId: string, categoryName: string) {
-  const account = (await getActiveMercadoLivreAccounts())[0];
+  const account = (await getOperationalMercadoLivreAccounts())[0];
   const token = account ? await getValidMercadoLivreAccessToken(account) : "";
   const response = await fetch(`https://api.mercadolibre.com/categories/${encodeURIComponent(categoryId)}/attributes`, {
     headers: token ? { authorization: `Bearer ${token}` } : {}, cache: "no-store"
@@ -63,7 +63,7 @@ async function fetchMercadoLivreDefinitions(categoryId: string, categoryName: st
 }
 
 async function fetchShopeeDefinitions(categoryId: string, categoryName: string) {
-  const account = (await getActiveShopeeAccounts())[0];
+  const account = (await getOperationalShopeeAccounts())[0];
   if (!account) throw new Error("Conecte uma conta Shopee antes de atualizar os atributos.");
   const shopId = account.shop_id || account.account_id;
   if (!shopId) throw new Error("Shop ID da Shopee ausente.");

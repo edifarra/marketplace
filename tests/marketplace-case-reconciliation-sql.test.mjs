@@ -19,6 +19,7 @@ create table marketplace_activities(id uuid primary key default gen_random_uuid(
 create unique index queue_id on marketplace_activities(marketplace,external_event_id) where external_event_id is not null;
 `);
 for(const file of ['20261005003405_marketplace_cases_stage_one.sql','037_outgoing_marketplace_activities.sql','20261007170807_marketplace_claim_operations.sql','20260929021231_enqueue_marketplace_activity_idempotently.sql','20261008043943_marketplace_case_cache_reconciliation.sql']) await db.exec(readFileSync(`supabase/migrations/${file}`,'utf8'));
+await db.exec(readFileSync("supabase/migrations/20261213201148_marketplace_inactive_publication_only.sql","utf8"));
 for(let i=1;i<=4;i++)await db.query('insert into config_marketplace_accounts(id)values($1)',[uuid(i)]);
 await db.exec(`create table business_write_audit(table_name text);
 create function record_business_write()returns trigger language plpgsql as $$begin insert into business_write_audit values(TG_TABLE_NAME);if TG_OP='DELETE'then return old;end if;return new;end$$;
@@ -44,11 +45,12 @@ test('ML messages and actual status/date changes persist once; equivalent JSON/d
  const closed=make('Nova mensagem','closed');await persist(closed);const after=await stats();await persist(closed);assert.deepEqual(await stats(),after);
  assert.equal(Number((await db.query("select count(*) n from marketplace_conversation_messages")).rows[0].n),1);
 });
-test('hourly queue dedup survives repeated schedulers/restart, excludes terminal/unknown/inactive and covers four accounts',async()=>{
+test('hourly queue dedup survives repeated schedulers/restart, excludes terminal/unknown, includes commercially inactive and covers four accounts',async()=>{
  await persist(norm(uuid(2),'R2'));await persist(norm(uuid(4),'R4'));
  for(const n of [3,4])await persist(normalizeCase({id:'ml'+n,marketplace:'mercado_livre',received_at:new Date().toISOString(),raw_payload:{topic:'post_purchase',claim_id:String(100+n)}},uuid(n),{id:String(100+n),status:'opened',resource:'order',resource_id:'ML'+n,last_updated:'2026-10-08T00:00:00Z',players:[],__case_enrichment:{messages:[],actions:[],statuses:[]}}));
  await persist(norm(uuid(1),'closed',{return_status:'CLOSED'}));await persist(norm(uuid(1),'cancelled',{return_status:'CANCELLED'}));await persist(norm(uuid(1),'unknown',{return_status:'FUTURE'}));
  const run=async()=>(await db.query('select claim_marketplace_case_checks($1,20) rows',[uuid(9)])).rows[0].rows;
+ await db.query("update config_marketplace_accounts set active=false where id=$1",[uuid(4)]);
  const cases=await run();assert.ok(cases.length>0);assert.equal((await run()).length,0);
  assert.equal(new Set(cases.map(c=>c.marketplace_account_id)).size,4);
  assert.equal(Number((await db.query("select count(*) n from marketplace_activities where event_type='case_reconcile'")).rows[0].n),0);
@@ -87,7 +89,8 @@ test('legacy baseline is bootstrapped without a business write; stale detail can
  const stale=norm(uuid(1),'LEGACY',{return_status:'CLOSED',update_time:1790861800});stale.order_at='2026-01-01T00:00:00Z';await persist(stale);assert.deepEqual(await stats(),stable);
 });
 test('100 unchanged probes: 26 RPC calls, 200 control writes, zero queue records/business writes',async()=>{
- await db.exec('update config_marketplace_accounts set active=false');
+ // Isolate earlier fixtures by schedule, since commercial inactivity no longer excludes them.
+ await db.exec("insert into marketplace_case_sync_control(case_id,next_due_at) select id,'infinity'::timestamptz from marketplace_cases on conflict(case_id) do update set next_due_at='infinity'::timestamptz");
  const account=uuid(500);await db.query('insert into config_marketplace_accounts(id,active)values($1,true)',[account]);
  const observations=new Map();
  for(let n=0;n<100;n++){const o=norm(account,'ECON'+n);observations.set(await persist(o),o);}

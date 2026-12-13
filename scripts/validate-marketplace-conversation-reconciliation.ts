@@ -1,5 +1,5 @@
 import { normalizeMercadoLivrePostSale } from "../lib/mercado-livre-post-sale";
-import { getActiveMercadoLivreAccounts, getMercadoLivrePostSaleConversation } from "../lib/mercado-livre";
+import { getOperationalMercadoLivreAccounts, getMercadoLivrePostSaleConversation } from "../lib/mercado-livre";
 import { reconcileMercadoLivrePostSaleConversationPath } from "../lib/marketplace-conversations";
 import { supabaseAdmin } from "../lib/supabase-admin";
 
@@ -9,7 +9,7 @@ async function main() {
   const sellerId = process.argv[2] || "181345701";
   const packId = process.argv[3] || "2000015048475985";
   const db = supabaseAdmin();
-  const account = (await getActiveMercadoLivreAccounts()).find(item => String(item.seller_id || item.account_id || "") === sellerId);
+  const account = (await getOperationalMercadoLivreAccounts()).find(item => String(item.seller_id || item.account_id || "") === sellerId);
   if (!account) throw new Error(`Conta do seller ${sellerId} não encontrada.`);
 
   const path = `/packs/${packId}/sellers/${sellerId}`;

@@ -1,7 +1,7 @@
-import { getActiveShopeeAccounts, getValidShopeeAccessToken } from "./shopee";
+import { getOperationalShopeeAccounts, getValidShopeeAccessToken } from "./shopee";
 import { createShopeeClient, getShopeeOAuthConfig } from "./shopee-oauth";
 import { supabaseAdmin } from "./supabase-admin";
-import { getActiveMercadoLivreAccounts, getValidMercadoLivreAccessToken } from "./mercado-livre";
+import { getOperationalMercadoLivreAccounts, getValidMercadoLivreAccessToken } from "./mercado-livre";
 
 export type CategoryNode = { id: string; name: string; parentId: string | null; hasChildren: boolean; path?: string };
 
@@ -15,7 +15,7 @@ export async function listMarketplaceCategories(marketplace: string, parentId?: 
 export async function getMarketplaceCategoryPath(marketplace: "mercado_livre" | "shopee", categoryId: string): Promise<string> {
   if (!categoryId) return "";
   if (marketplace === "mercado_livre") {
-    const account = (await getActiveMercadoLivreAccounts())[0];
+    const account = (await getOperationalMercadoLivreAccounts())[0];
     if (!account) return "";
     const token = await getValidMercadoLivreAccessToken(account);
     const response = await fetch(`https://api.mercadolibre.com/categories/${encodeURIComponent(categoryId)}`, {
@@ -26,7 +26,7 @@ export async function getMarketplaceCategoryPath(marketplace: "mercado_livre" | 
     const path = Array.isArray(json.path_from_root) ? json.path_from_root.map((item: Record<string, unknown>) => String(item.name || "")).filter(Boolean) : [];
     return path.join(" > ") || String(json.name || "");
   }
-  const account = (await getActiveShopeeAccounts())[0];
+  const account = (await getOperationalShopeeAccounts())[0];
   if (!account) return "";
   const shopId = account.shop_id || account.account_id;
   if (!shopId) return "";
@@ -50,7 +50,7 @@ export async function getMarketplaceCategoryPath(marketplace: "mercado_livre" | 
 }
 
 async function listMercadoLivre(parentId?: string | null) {
-  const account = (await getActiveMercadoLivreAccounts())[0];
+  const account = (await getOperationalMercadoLivreAccounts())[0];
   if (!account) throw new Error("Conecte uma conta Mercado Livre antes de buscar categorias.");
   const token = await getValidMercadoLivreAccessToken(account);
   const url = parentId ? `https://api.mercadolibre.com/categories/${encodeURIComponent(parentId)}` : "https://api.mercadolibre.com/sites/MLB/categories";
@@ -62,7 +62,7 @@ async function listMercadoLivre(parentId?: string | null) {
 }
 
 async function listShopee(parentId?: string | null) {
-  const account = (await getActiveShopeeAccounts())[0];
+  const account = (await getOperationalShopeeAccounts())[0];
   if (!account) throw new Error("Conecte uma conta Shopee antes de buscar categorias.");
   const shopId = account.shop_id || account.account_id;
   if (!shopId) throw new Error("Shop ID da Shopee ausente.");

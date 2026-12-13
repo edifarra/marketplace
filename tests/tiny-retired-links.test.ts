@@ -1,3 +1,4 @@
+import * as accountPolicy from "../lib/marketplace-account-policy";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -45,7 +46,7 @@ test("1130AU: detail operational rows exclude retired Tiny and retain current in
 test("1130AU: deletion inspection never reads history or calls Tiny for a retired link", async () => {
   const db = memoryDatabase({ products: [retired], estoque: [{ estoque_fisico: 10, estoque_disponivel: 10 }],
     settings: [{ value: { idProduto: "historic-id" } }] });
-  const product = load("lib/products.ts", { "./supabase-admin": { supabaseAdmin: () => db },
+  const product = load("lib/products.ts", { "./marketplace-account-policy": accountPolicy, "./supabase-admin": { supabaseAdmin: () => db },
     "next/cache": {}, "next/navigation": {},
     "./tiny": { getTinyProductById() { throw Error("Tiny must not be called"); } } });
   assert.equal((await product.inspectProductDeletion(retired.id)).status, "ready");
@@ -105,8 +106,8 @@ test("1130AU: point synchronization does not search Tiny by SKU to recreate reti
   const db = memoryDatabase({ products: [retired], settings: [{ value: "TINY" }] });
   const sync = load("lib/product-point-sync.ts", { "./supabase-admin": { supabaseAdmin: () => db },
     "./tiny": { findTinyProductBySku() { throw Error("Retired SKU must not be searched in Tiny"); } },
-    "./mercado-livre": { getActiveMercadoLivreAccounts: async () => [] },
-    "./shopee": { getActiveShopeeAccounts: async () => [] },
+    "./mercado-livre": { getOperationalMercadoLivreAccounts: async () => [] },
+    "./shopee": { getOperationalShopeeAccounts: async () => [] },
     "./marketplace-attributes": { ensureProductMarketplaceCategoryFallbacks: async () => {} },
     "./product-integration-status": { reconcileProductIntegrationStatus: async () => true },
   }, "\nwritePointSyncLog = async () => {};" );

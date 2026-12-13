@@ -36,7 +36,7 @@ export async function loadClaimCase(id:string,db=supabaseAdmin()) {
 }
 async function accountFor(row:ClaimRow) {
   const account=await getMercadoLivreAccountById(row.marketplace_account_id);
-  if(!account.active)throw new ClaimError("Conta Mercado Livre inativa.");
+
   return account;
 }
 function confirmationContext(row:ClaimRow,account:ClaimRow,bundle:ClaimRow,userId:string,action:ClaimAction) {

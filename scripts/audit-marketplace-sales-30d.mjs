@@ -13,7 +13,7 @@ const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
 const [{ data: sales, error: salesError }, { data: activities, error: activitiesError }, { data: accounts, error: accountsError }, { data: shopeeActivities, error: shopeeActivitiesError }] = await Promise.all([
   db.from("venda").select("marketplace,order_id,status_original,valor_produtos,data_venda,created_at").gte("data_venda", since),
   db.from("marketplace_activities").select("marketplace,status,event_type,received_at").gte("received_at", since),
-  db.from("config_marketplace_accounts").select("marketplace,name,status,active,shop_id,seller_id").eq("active", true),
+  db.from("config_marketplace_accounts").select("marketplace,name,status,active,shop_id,seller_id"),
   db.from("marketplace_activities").select("marketplace,status,event_type,received_at").eq("marketplace", "shopee").gte("received_at", since)
 ]);
 if (salesError) throw salesError;

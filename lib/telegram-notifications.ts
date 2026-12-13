@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { supabaseAdmin } from "./supabase-admin";
 import { salePostedAt } from "./sales-fulfillment";
 import { getMercadoLivreAccountById, getMercadoLivreShipment } from "./mercado-livre";
-import { getActiveShopeeAccounts } from "./shopee";
+import { getOperationalShopeeAccounts } from "./shopee";
 import { telegramDayRange, telegramInsideWindow } from "./telegram-schedule";
 
 type Config = { enabled: boolean; bot_token_encrypted: string | null; chat_id: string | null; recipient_name: string | null; timezone: string; new_sale_enabled: boolean; new_sale_start: string; new_sale_end: string; dispatch_enabled: boolean; dispatch_check_time: string };
@@ -101,7 +101,7 @@ async function refreshSale(sale: Sale) {
       await supabaseAdmin().from("venda").update({ raw_data: { ...sale.raw_data, marketplace_posted_at: new Date().toISOString(), payload: { ...(sale.raw_data.payload || {}), shipment } } }).eq("id", sale.id);
     }
   } else if (sale.marketplace === "shopee") {
-    const account = (await getActiveShopeeAccounts()).find((item) => item.id === accountId);
+    const account = (await getOperationalShopeeAccounts()).find((item) => item.id === accountId);
     if (account) {
       const { processShopeeOrder } = await import("./shopee-orders");
       await processShopeeOrder(sale.order_id, account, { reconciliation: "telegram_dispatch_check" });

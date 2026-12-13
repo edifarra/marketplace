@@ -1,7 +1,7 @@
 import { loadEnvConfig } from "@next/env";
 import fs from "node:fs";
 import { supabaseAdmin } from "../lib/supabase-admin";
-import { getActiveMercadoLivreAccounts } from "../lib/mercado-livre";
+import { getOperationalMercadoLivreAccounts } from "../lib/mercado-livre";
 import { classifyMercadoLivrePostSaleOwnership } from "../lib/mercado-livre-post-sale";
 import { linkMercadoLivreConversationOrder, localMercadoLivreOrderForPack } from "../lib/mercado-livre-pack-resolution";
 
@@ -16,7 +16,7 @@ async function main() {
   const db = supabaseAdmin();
 
   const accounts = new Map(
-    (await getActiveMercadoLivreAccounts()).map(account => [
+    (await getOperationalMercadoLivreAccounts()).map(account => [
       account.id,
       String(account.seller_id || account.account_id || "")
     ])

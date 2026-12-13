@@ -1,6 +1,6 @@
 import { parsePhotoName } from "./pipeline";
 import { supabaseAdmin } from "./supabase-admin";
-import { getActiveMercadoLivreAccounts, getValidMercadoLivreAccessToken } from "./mercado-livre";
+import { getOperationalMercadoLivreAccounts, getValidMercadoLivreAccessToken } from "./mercado-livre";
 
 export type PriceEvaluationProduct = {
   id?: string; sku: string; source_key: string; title?: string | null; type_code: string; brand_code: string;
@@ -192,7 +192,7 @@ export async function evaluatePriceForProduct(product: PriceEvaluationProduct, o
 }
 
 async function searchCurrentCatalogListings(searchString: string, product: PriceEvaluationProduct, typeName: string, limit: number): Promise<SearchItem[]> {
-  const accounts = await getActiveMercadoLivreAccounts();
+  const accounts = await getOperationalMercadoLivreAccounts();
   if (!accounts.length) throw new Error("Nenhuma conta Mercado Livre conectada para acessar o catálogo oficial.");
   const accessToken = await getValidMercadoLivreAccessToken(accounts[0]);
   const headers = { Authorization: `Bearer ${accessToken}` };
@@ -226,7 +226,7 @@ async function searchCurrentCatalogListings(searchString: string, product: Price
 }
 
 async function searchCatalogListingsPaginated(searchString: string, product: PriceEvaluationProduct, typeName: string, limit: number): Promise<SearchItem[]> {
-  const accounts = await getActiveMercadoLivreAccounts();
+  const accounts = await getOperationalMercadoLivreAccounts();
   if (!accounts.length) throw new Error("Nenhuma conta Mercado Livre conectada para acessar o catálogo oficial.");
   const accessToken = await getValidMercadoLivreAccessToken(accounts[0]);
   const headers = { Authorization: `Bearer ${accessToken}` };

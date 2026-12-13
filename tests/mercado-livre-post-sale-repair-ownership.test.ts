@@ -119,7 +119,7 @@ async function scenario(apply: boolean) {
         supabaseAdmin: () => db
       },
       "../lib/mercado-livre": {
-        getActiveMercadoLivreAccounts: async () => [{
+        getOperationalMercadoLivreAccounts: async () => [{
           id: "account",
           seller_id: seller
         }]

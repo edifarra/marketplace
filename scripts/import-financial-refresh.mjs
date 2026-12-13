@@ -162,7 +162,6 @@ async function mercadoPago(a, out) {
 try {
   for (const account of mlAccounts.filter(a => !selectedAccounts || selectedAccounts.includes(a.name))) {
     const out = { account: account.name, sources: [] }; summary.accounts.push(out);
-    if (!account.active) { out.sources.push({source:'authentication',status:'blocked',error:'Account inactive; no authentication change attempted'}); continue; }
     await mercadoPago(account, out);
   }
   summary.status = summary.accounts.some(a => a.sources.some(s => s.status === 'blocked'||s.coverageWarning)) ? 'partial' : 'complete';

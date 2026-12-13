@@ -14,7 +14,7 @@ async function runMarketplaceModerationAudit() {
   const statements = [];
   const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
   const cutoff = new Date(Date.now() - 30 * 86400000);
-  const accounts = await allRows(db.from("config_marketplace_accounts").select("id,name,nickname,marketplace,seller_id,shop_id,access_token").eq("active", true));
+  const accounts = await allRows(db.from("config_marketplace_accounts").select("id,name,nickname,marketplace,seller_id,shop_id,access_token"));
   const links = await allRows(db.from("product_marketplaces").select("*").eq("existe_no_marketplace", true));
   const accountById = new Map(accounts.map(row => [row.id, row]));
   const summary = { mercadoLivre: { final: 0, review: 0, unlinked: 0 }, shopee: { final: 0, review: 0, unlinked: 0 }, recordsWithin30Days: 0 };

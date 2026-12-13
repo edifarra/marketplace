@@ -71,7 +71,7 @@ export async function processCaseReconciliation(activity: Row, db = supabaseAdmi
     if (control.data.last_checked_at && Date.parse(control.data.last_checked_at) >= Date.parse(activity.received_at)) return { skipped: "already_refreshed" };
     const account = row.marketplace === "mercado_livre" ? await getMercadoLivreAccountById(row.marketplace_account_id)
       : (await db.from("config_marketplace_accounts").select("*").eq("id", row.marketplace_account_id).eq("marketplace", "shopee").single().throwOnError()).data;
-    if (!account?.active) return { skipped: "inactive_account" };
+    if (!account) throw new Error("Conta marketplace nao encontrada.");
     const detail = row.marketplace === "mercado_livre" ? await enrichMercadoLivreClaim(row.external_case_id, account) : await enrichShopeeReturn(row.external_case_id, account);
     const payload = row.marketplace === "mercado_livre" ? { topic: "post_purchase", claim_id: row.external_case_id }
       : { code: 29, data: { return_sn: row.external_case_id, order_sn: row.order_id } };

@@ -1,3 +1,4 @@
+import { isOperationalMarketplaceAccount } from "./marketplace-account-policy";
 import { supabaseAdmin } from "./supabase-admin";
 import { mercadoLivreMessageResourcePath } from "./mercado-livre-post-sale";
 
@@ -33,7 +34,7 @@ export type MercadoLivreInventoryItem = {
   rawData: Record<string, unknown>;
 };
 
-export async function getActiveMercadoLivreAccounts() {
+export async function getOperationalMercadoLivreAccounts() {
   const supabase = supabaseAdmin();
   const data = await selectMarketplaceAccounts(
     "id,name,marketplace,active,account_id,seller_id,nickname,client_id,client_secret,redirect_uri,access_token,refresh_token,token_expires_at,status"
@@ -45,7 +46,7 @@ export async function getActiveMercadoLivreAccounts() {
 }
 
 export async function getMercadoLivreAccountForNotification(userId?: string | number | null) {
-  const accounts = await getActiveMercadoLivreAccounts();
+  const accounts = await getOperationalMercadoLivreAccounts();
   const wanted = String(userId || "").trim();
   const account = wanted
     ? accounts.find((candidate) => String(candidate.seller_id || candidate.account_id || "") === wanted)
@@ -479,7 +480,6 @@ async function selectMarketplaceAccounts(columns: string) {
       .from("config_marketplace_accounts")
       .select(selectedColumns.join(","))
       .eq("marketplace", "mercado_livre")
-      .eq("active", true)
       .order("name");
 
     if (!result.error) {
@@ -497,16 +497,8 @@ async function selectMarketplaceAccounts(columns: string) {
   return [];
 }
 
-function isConnectedAccount(account: MarketplaceAccountConfig & { status?: string | null }) {
-  if (!account.active) {
-    return false;
-  }
-
-  if (account.status === "disconnected" || account.status === "inactive") {
-    return false;
-  }
-
-  return Boolean(account.access_token || account.refresh_token);
+function isConnectedAccount(account: MarketplaceAccountConfig) {
+  return isOperationalMarketplaceAccount(account);
 }
 
 function extractMissingColumn(message: string) {

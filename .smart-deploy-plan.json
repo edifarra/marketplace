@@ -1,11 +1,9 @@
 {
   "schemaVersion": 1,
-  "base": "e626e62d3174a7b35b0f944abe1c6f0ea3191490",
+  "base": "2dcd498552fe676dab94575bde8d4f0df6c8ae6a",
   "files": [
     ".smart-deploy-plan.json",
-    "lib/financial-refresh-planner.ts",
-    "lib/financial-refresh-queue.ts",
-    "tests/financial-refresh-planner.test.ts"
+    "docs/financial-refresh-worker.md"
   ],
   "dependenciesChanged": false
 }

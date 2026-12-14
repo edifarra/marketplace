@@ -1,7 +1,7 @@
 import { confirmedSaleFinance } from '../lib/mercado-livre-sale-finance';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadAllSalesRows } from '../lib/sales-data';
+import { linkedSalePaymentFinance, loadAllSalesRows } from '../lib/sales-data';
 
 test('loads items and successful audits beyond the first API page for recent sales', async () => {
   const all = Array.from({length: 1034}, (_, i) => ({venda_id: `sale-${i}`, sku: `SKU-${i}`, status: 'success'}));
@@ -39,7 +39,7 @@ test('sales page joins recent items and audits across API pages and preserves re
     venda:sales,
     venda_item:sales.map(s=>({venda_id:s.id,sku:s.id,quantidade:1})),
     venda_estoque_auditoria:sales.map((s,i)=>({venda_id:s.id,sku:s.id,status:i===1032?'error':'success',mensagem:i===1032?'Movimento ausente':'Conferido'})),
-    products:[], config_marketplace_accounts:[]
+    products:[], config_marketplace_accounts:[], marketplace_payment_finance:[]
   };
   const db = {from(table:string){
     let from=0,to=999;
@@ -52,7 +52,7 @@ test('sales page joins recent items and audits across API pages and preserves re
   const page=loadPage('app/vendas/page.tsx',{
     '@/lib/supabase-admin':{supabaseAdmin:()=>db},
     '@/lib/mercado-livre-sale-finance':{confirmedSaleFinance},
-    '@/lib/sales-data':{loadAllSalesRows},
+    '@/lib/sales-data':{linkedSalePaymentFinance,loadAllSalesRows},
     '@/lib/sales-fulfillment':{deferredShipping:()=>null,overduePrintedLabel:()=>false,saleShippingAction:()=>null,saleLabelPrintedAt:()=>null,extractSaleShipping:()=>({})}
   }).default;
   const tree=await page({});

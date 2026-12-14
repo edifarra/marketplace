@@ -81,7 +81,9 @@ export function groupMercadoLivrePackageRows<T extends MercadoLivrePackageRow<un
       .map(detail => `${row.orderIds.join(", ")}: ${detail.value}`));
     const details = base.details.filter(detail => ![
       "Pedido", "PACK_ID", "Pedidos (ORDER_IDs)", "Status dos pedidos", "Valor dos produtos", "Tarifas", "Frete", "Descontos",
-      "Faturamento (produtos + frete)", "L\u00edquido comercial (cobran\u00e7as MP)", "L\u00edquido comercial", "Valor l\u00edquido"
+      "Faturamento (produtos + frete)", "L\u00edquido comercial (cobran\u00e7as MP)", "L\u00edquido comercial", "Valor l\u00edquido",
+      "Líquido dos pagamentos", "Produtos nos pagamentos", "Frete do comprador nos pagamentos",
+      "Tarifas dos pagamentos", "Despesa logística nos pagamentos", "Informação financeira"
     ].includes(detail.label));
     details.unshift(
       { label: "PACK_ID", value: base.packId! },
@@ -92,7 +94,7 @@ export function groupMercadoLivrePackageRows<T extends MercadoLivrePackageRow<un
       { label: "Frete", value: formatMoney(totals.shipping) },
       { label: "Descontos", value: formatMoney(totals.discounts) },
       { label: "Faturamento (produtos + frete)", value: formatMoney(totals.products + totals.shipping) },
-      { label: "L\u00edquido comercial", value: group.every(row => row.financeConfirmed)
+      { label: "Líquido dos pagamentos", value: group.every(row => row.financeConfirmed)
         ? formatMoney(totals.net)
         : `Aguardando concilia\u00e7\u00e3o (${group.filter(row => row.financeConfirmed).length} de ${group.length} pedidos confirmados)` }
     );

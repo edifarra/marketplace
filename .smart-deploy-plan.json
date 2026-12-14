@@ -1,17 +1,13 @@
 {
   "schemaVersion": 1,
-  "base": "2dcd498552fe676dab94575bde8d4f0df6c8ae6a",
+  "base": "626de0dacfca86325d8963c9e646a32a9c5febcf",
   "files": [
     ".smart-deploy-plan.json",
-    "docs/financial-refresh-corrective-gmud.md",
-    "docs/financial-refresh-worker.md",
-    "lib/financial-refresh-planner.ts",
-    "lib/financial-refresh-queue.ts",
-    "scripts/financial-refresh-core.mjs",
-    "scripts/import-financial-refresh.mjs",
-    "tests/financial-refresh-core.test.mjs",
-    "tests/financial-refresh-planner.test.ts",
-    "tests/financial-refresh-queue.test.ts"
+    "app/vendas/page.tsx",
+    "lib/mercado-livre-packages.ts",
+    "lib/sales-data.ts",
+    "tests/mercado-livre-finance-prevention.test.ts",
+    "tests/sales-data.test.ts"
   ],
   "dependenciesChanged": false
 }

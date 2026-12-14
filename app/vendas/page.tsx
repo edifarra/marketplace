@@ -1,5 +1,5 @@
 import { confirmedSaleFinance } from "@/lib/mercado-livre-sale-finance";
-import { loadAllSalesRows } from "@/lib/sales-data";
+import { linkedSalePaymentFinance, loadAllSalesRows, type LinkedPaymentFinance } from "@/lib/sales-data";
 import { Sidebar } from "../components/sidebar";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { SalesGrid, type SaleGridRow } from "./sales-grid";
@@ -22,13 +22,22 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
   const orderIdFilter = String(urlParams?.orderId || "").trim().toLocaleUpperCase("pt-BR");
   const skuFilter = normalizeSku(urlParams?.sku);
   const db = supabaseAdmin();
-  const [sales, items, accounts, products, inventoryAudits] = await Promise.all([
+  const [sales, items, accounts, products, inventoryAudits, payments] = await Promise.all([
     loadAllSalesRows((from, to) => db.from("venda").select("id,marketplace,order_id,status_original,valor_produtos,valor_frete,valor_taxas,valor_descontos,valor_liquido,data_venda,shipment_id,raw_data,created_at,updated_at,status_venda(internal_status,description)").order("data_venda", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id").range(from, to), "venda"),
     loadAllSalesRows((from, to) => db.from("venda_item").select("venda_id,sku,quantidade,valor_unitario,valor_total").order("id").range(from, to), "venda_item"),
     loadAllSalesRows((from, to) => db.from("config_marketplace_accounts").select("id,name,nickname,marketplace,seller_id,account_id,shop_id").order("id").range(from, to), "config_marketplace_accounts"),
     loadAllSalesRows((from, to) => db.from("products").select("sku,title").order("id").range(from, to), "products"),
-    loadAllSalesRows((from, to) => db.from("venda_estoque_auditoria").select("venda_id,sku,status,mensagem,estoque_fisico,estoque_disponivel,reservas_ativas,estoque_disponivel_esperado,checked_at").order("id").range(from, to), "venda_estoque_auditoria")
+    loadAllSalesRows((from, to) => db.from("venda_estoque_auditoria").select("venda_id,sku,status,mensagem,estoque_fisico,estoque_disponivel,reservas_ativas,estoque_disponivel_esperado,checked_at").order("id").range(from, to), "venda_estoque_auditoria"),
+    loadAllSalesRows((from, to) => db.from("marketplace_payment_finance")
+      .select("sale_id,account_id,order_id_official,payment_id,currency,status,approved_at,effective_release_at,transaction_amount,transaction_amount_refunded,net_received_amount,shipping_amount,charges:current_snapshot->charges")
+      .not("sale_id", "is", null).order("account_id").order("payment_id").range(from, to), "marketplace_payment_finance")
   ]);
+  const paymentsBySale = new Map<string, LinkedPaymentFinance[]>();
+  for (const payment of payments) {
+    const linked = paymentsBySale.get(payment.sale_id);
+    if (linked) linked.push(payment);
+    else paymentsBySale.set(payment.sale_id, [payment]);
+  }
   const productTitles = new Map((products || []).map((product) => [normalizeSku(product.sku), String(product.title || "")]));
   const shippingTodaySales = ((sales || []) as unknown as Sale[])
     .filter(isEffectiveSale)
@@ -57,6 +66,8 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     const sourceTitles = extractSourceTitles(raw);
     const sourceVariations = extractSourceVariations(raw);
     const shipping = extractSaleShipping(raw);
+    const paymentFinance = linkedSalePaymentFinance(sale, shipping.logistic?.type ?? shipping.logistic_type, paymentsBySale.get(sale.id) ?? []);
+    const net = paymentFinance?.net ?? (confirmedFinancial ? Number(confirmedFinancial.commercial_net) : null);
     const shippingHistory = extractShippingHistory(raw);
     const deferred = deferredShipping(sale);
     const labelPrinted = Boolean(raw.marketplace_label_printed_at) && saleShippingAction(sale) === "print_label";
@@ -77,10 +88,10 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
       numericTotals: {
         products: Number(sale.valor_produtos || 0), shipping: Number(sale.valor_frete || 0), fees: Number(sale.valor_taxas || 0),
         discounts: Number(sale.valor_descontos || 0), net: sale.marketplace === "mercado_livre"
-          ? confirmedFinancial ? Number(confirmedFinancial.commercial_net || 0) : 0
+          ? net ?? 0
           : Number(sale.valor_liquido || 0)
       },
-      financeConfirmed: sale.marketplace !== "mercado_livre" || Boolean(confirmedFinancial),
+      financeConfirmed: sale.marketplace !== "mercado_livre" || net !== null,
       date: dateTime(sale.data_venda || sale.created_at),
       marketplaceCode: sale.marketplace,
       marketplace: marketplaceLabel(sale.marketplace),
@@ -120,8 +131,14 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
         { label: "Frete", value: money(sale.valor_frete) },
         { label: "Descontos", value: money(sale.valor_descontos) },
         { label: "Faturamento (produtos + frete)", value: money(Number(sale.valor_produtos) + Number(sale.valor_frete)) },
-        { label: sale.marketplace === "mercado_livre" ? confirmedFinancial ? "Líquido comercial (cobranças MP)" : "Líquido comercial" : "Valor líquido", value: sale.marketplace === "mercado_livre" ? confirmedFinancial ? money(Number(confirmedFinancial.commercial_net)) : "Aguardando conciliação" : money(sale.valor_liquido) },
-        ...(sale.marketplace === "mercado_livre" ? [{ label: "Informação financeira", value: confirmedFinancial ? "Último líquido confirmado. Capturada no processamento. Movimentação financeira: consulte o extrato." : "Aguardando conciliação. Sem líquido confirmado; eventual zero armazenado é apenas técnico." }] : []),
+        ...(paymentFinance ? [
+          { label: "Líquido dos pagamentos", value: money(paymentFinance.net) },
+          ...(paymentFinance.products === null ? [] : [{ label: "Produtos nos pagamentos", value: money(paymentFinance.products) }]),
+          ...(paymentFinance.freight === null ? [] : [{ label: "Frete do comprador nos pagamentos", value: money(paymentFinance.freight) }]),
+          ...(paymentFinance.fees === null ? [] : [{ label: "Tarifas dos pagamentos", value: negativeMoney(paymentFinance.fees) }]),
+          ...(paymentFinance.logistics === null ? [] : [{ label: "Despesa logística nos pagamentos", value: negativeMoney(paymentFinance.logistics) }])
+        ] : [{ label: sale.marketplace === "mercado_livre" ? confirmedFinancial ? "Líquido comercial (cobranças MP)" : "Líquido comercial" : "Valor líquido", value: sale.marketplace === "mercado_livre" ? confirmedFinancial ? money(Number(confirmedFinancial.commercial_net)) : "Aguardando conciliação" : money(sale.valor_liquido) }]),
+        ...(sale.marketplace === "mercado_livre" ? [{ label: "Informação financeira", value: net !== null ? "Último líquido confirmado no processamento dos pagamentos. Consulte o extrato para conferir as movimentações." : "Aguardando conciliação. Sem líquido confirmado; eventual zero armazenado é apenas técnico." }] : []),
         { label: "Última atualização", value: dateTime(sale.updated_at) }
       ],
       customer,

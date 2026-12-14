@@ -1,3 +1,7 @@
+import { financialCents } from './mercado-livre-sale-finance';
+
+type Row = Record<string, any>;
+
 // Keep each request below the Data API row limit and use a stable order at the caller.
 // Query errors must never masquerade as missing items or failed inventory audits.
 export async function loadAllSalesRows<T>(
@@ -13,4 +17,87 @@ export async function loadAllSalesRows<T>(
     rows.push(...data);
     if (data.length < pageSize) return rows;
   }
+}
+
+export type LinkedPaymentFinance = {
+  account_id: string;
+  sale_id: string;
+  order_id_official: string;
+  payment_id: string;
+  currency: string;
+  status: string;
+  approved_at: string | null;
+  effective_release_at: string | null;
+  transaction_amount: unknown;
+  transaction_amount_refunded: unknown;
+  net_received_amount: unknown;
+  shipping_amount: unknown;
+  charges: unknown;
+};
+
+// Operational sale totals come from the linked current payment observations.
+// Charges describe the official net and are never deducted from it again.
+export function linkedSalePaymentFinance(sale: Row, logisticsType: unknown, payments: LinkedPaymentFinance[]) {
+  if (sale.marketplace !== "mercado_livre" || !["xd_drop_off", "self_service"].includes(String(logisticsType))) return null;
+  const order = sale.raw_data?.payload?.order;
+  if (order?.status !== "paid" || !Array.isArray(order.payments)) return null;
+
+  const accountId = sale.raw_data?.marketplace_account_id;
+  const expectedIds = new Set<string>(order.payments.map((payment: Row) => String(payment?.id ?? "")));
+  if (!accountId || expectedIds.has("") || expectedIds.size !== payments.length) return null;
+
+  let net = 0;
+  let approved = 0;
+  let products = 0;
+  let freight = 0;
+  let fees = 0;
+  let logistics = 0;
+  let hasProducts = true;
+  let hasFreight = true;
+  let hasCharges = true;
+  for (const payment of payments) {
+    if (payment.sale_id !== sale.id || payment.account_id !== accountId || payment.order_id_official !== sale.order_id
+      || payment.currency !== "BRL" || !expectedIds.delete(payment.payment_id)) return null;
+    const received = financialCents(payment.net_received_amount);
+    if (financialCents(payment.transaction_amount_refunded) !== 0 || received === null) return null;
+    if (payment.status !== "approved") {
+      if (!["cancelled", "rejected"].includes(payment.status) || received !== 0
+        || payment.approved_at || payment.effective_release_at) return null;
+      continue;
+    }
+
+    approved += 1;
+    net += received;
+    const productAmount = financialCents(payment.transaction_amount);
+    const shippingAmount = financialCents(payment.shipping_amount);
+    hasProducts &&= productAmount !== null;
+    hasFreight &&= shippingAmount !== null;
+    products += productAmount ?? 0;
+    freight += shippingAmount ?? 0;
+    if (!Array.isArray(payment.charges)) {
+      hasCharges = false;
+      continue;
+    }
+    const chargeIds = new Set<string>();
+    for (const charge of payment.charges) {
+      if (!["shipping", "fee"].includes(charge?.type) || charge.accounts?.from !== "collector") continue;
+      const amount = financialCents(charge.amounts?.original);
+      if (!charge.id || chargeIds.has(charge.id) || !charge.accounts.to || charge.accounts.to === "collector"
+        || amount === null || amount < 0 || financialCents(charge.amounts?.refunded) !== 0) {
+        hasCharges = false;
+        continue;
+      }
+      chargeIds.add(charge.id);
+      if (charge.type === "shipping") logistics += amount;
+      else fees += amount;
+    }
+  }
+  if (!approved || !Number.isSafeInteger(net)) return null;
+  return {
+    net: net / 100,
+    products: hasProducts ? products / 100 : null,
+    freight: hasFreight ? freight / 100 : null,
+    fees: hasCharges ? fees / 100 : null,
+    logistics: hasCharges ? logistics / 100 : null
+  };
 }

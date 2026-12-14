@@ -20,7 +20,7 @@ export function movement(payload){
 }
 export function reportMatches(report,window){
   const end=Date.parse(window.end), day=86400000, offset=3*3600000;
-  const rounded=Math.ceil((end-offset)/day)*day+offset;
+  const rounded=(Math.floor((end-offset)/day)+1)*day+offset;
   const reportEnd=Date.parse(report.end_date), created=Date.parse(report.date_created||report.generation_date||'');
   return Date.parse(report.begin_date)===Date.parse(window.start)&&reportEnd>=end-1000&&reportEnd<=rounded&&Number.isFinite(created)&&created>=end;
 }
@@ -28,7 +28,7 @@ export function planRefresh(rows,previous,window){
   const used=new Set(),occurrences=new Map();
   const dayKey=(p)=>p.SETTLEMENT_DATE_SHORT||String(p.SETTLEMENT_DATE||'').slice(0,10);
   const identity=(p,m)=>{if(!p.SOURCE_ID||!p.TRANSACTION_TYPE)throw new Error('Missing statement identity');return p.SOURCE_ID+':'+p.TRANSACTION_TYPE+':'+(m.precision==='day'?'date:'+dayKey(p):new Date(m.date).toISOString());};
-  const prepared=rows.map(r=>({...r,m:movement(r.payload)})).filter(r=>inPeriod(r.m.date,window)).map(r=>({...r,base:identity(r.payload,r.m),hash:statementPayloadKey(r.payload)}));
+  const prepared=rows.map(r=>({...r,m:movement(r.payload)})).filter(r=>inPeriod(r.m.date,window)&&(r.m.precision!=='day'||Date.parse(r.m.date)+86400000<=Date.parse(window.end))).map(r=>({...r,base:identity(r.payload,r.m),hash:statementPayloadKey(r.payload)}));
   prepared.sort((a,b)=>a.base.localeCompare(b.base)||a.hash.localeCompare(b.hash));
   return prepared.map(r=>{
     const p=r.payload, sameEvent=previous.filter(e=>e.original_payload?.SOURCE_ID===p.SOURCE_ID&&e.original_payload?.TRANSACTION_TYPE===p.TRANSACTION_TYPE&&dayKey(e.original_payload)===dayKey(p));
@@ -38,4 +38,17 @@ export function planRefresh(rows,previous,window){
     if(reuse)used.add(reuse.id);
     return {payload:p,raw:r.raw,date:r.m.date,dateBasis:r.m.dateBasis,externalId:r.base+':'+n,reuseId:reuse?.id||null};
   });
+}
+// Only live report tasks suppress generation; a failed task is evidence of failure.
+export function reportState(reports,window){
+  const matches=reports.filter(r=>reportMatches(r,window));
+  if(matches.some(r=>r.status==='processed'&&r.file_name))return 'ready';
+  if(matches.some(r=>['pending','processing','in_process'].includes(r.status)))return 'waiting';
+  return matches.length?'failed':'missing';
+}
+export function failureKind(error){
+  if(error?.waiting)return 'waiting';
+  const status=error?.httpStatus;
+  if(status===429||status>=500||error?.name==='TimeoutError'||error?.name==='TypeError')return 'retryable';
+  return 'definitive';
 }

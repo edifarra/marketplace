@@ -52,3 +52,20 @@ describe("financial refresh planning", () => {
     assert.doesNotThrow(() => planFinancialRefresh({ accounts: ["ML-ED"], start: "2026-10-01T03:00:00.000Z", end: "2026-12-13T20:00:00.000Z", runs: [], now }));
   });
 });
+
+import { planFinancialRefreshWork, financialRetryPatch } from '../lib/financial-refresh-planner';
+it('isolates accounts and sources and accepts successful sources in partial runs',()=>{
+ const runs=[run('ML-GI','mp_payments','2026-10-01T03:00:00Z','2026-12-01T03:00:00Z')];runs[0].status='partial';
+ const work=planFinancialRefreshWork({accounts:['ML-GI','ML-MEI'],start:null,end:null,runs,now});
+ assert.equal(work.find(w=>w.account==='ML-GI'&&w.source==='mp_payments')?.period.start,'2026-11-24T03:00:00.000Z');
+ assert.equal(work.find(w=>w.account==='ML-GI'&&w.source==='mp_settlement_report')?.period.start,'2026-10-01T03:00:00.000Z');
+ assert.equal(work.find(w=>w.account==='ML-MEI')?.period.start,'2026-10-01T03:00:00.000Z');
+});
+it('does not consume failure attempts during report waits, even at the limit',()=>{
+ for(const count of [1,3,5]){const patch=financialRetryPatch(count,now);assert.equal(patch.attempt_count,count-1);assert.equal(patch.status,'retry');assert.equal(Date.parse(patch.next_attempt_at),now+300000);assert.equal(patch.locked_at,null);}
+});
+it('does not bridge even a subsecond historical gap',()=>{
+ const runs=[run('ML-GI','mp_payments','2026-10-01T03:00:00Z','2026-11-01T03:00:00Z'),run('ML-GI','mp_payments','2026-11-01T03:00:00.500Z','2026-12-10T03:00:00Z')];
+ const work=planFinancialRefreshWork({accounts:['ML-GI'],start:null,end:null,runs,now});
+ assert.equal(work.find(w=>w.source==='mp_payments')?.period.start,'2026-10-25T03:00:00.000Z');
+});

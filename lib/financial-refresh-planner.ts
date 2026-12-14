@@ -4,20 +4,17 @@ const MINIMUM = Date.parse("2026-10-01T03:00:00.000Z");
 const MAX_CHUNK_MS = 31 * BRT_DAY_MS;
 const REQUIRED_SOURCES = ["mp_settlement_report", "mp_payments"] as const;
 const IMPORTER_ACCOUNTS: Record<string, string> = { "ML-ED": "ML-ED", "ML-GI": "ML-GI", "ML-MEI": "ML MEI" };
-
 export function importerAccountName(account: string) {
   const mapped = IMPORTER_ACCOUNTS[account];
   if (!mapped) throw new Error("Invalid Mercado Livre account");
   return mapped;
 }
-
 type Run = {
   status: string;
   summary?: { accounts?: Array<{ account: string; sources?: Array<Record<string, any>> }> };
 };
-
 export function planFinancialRefresh(input: {
-  accounts: string[]; start: string | null; end: string | null; runs: Run[]; now?: number;
+  accounts: string[]; start: string | null; end: string | null; runs: Run[]; now?: number; source?: typeof REQUIRED_SOURCES[number];
 }) {
   const { accounts, start, end, runs, now = Date.now() } = input;
   if (!Array.isArray(accounts) || !accounts.length || accounts.some(a => !["ML-ED", "ML-GI", "ML-MEI"].includes(a)) || new Set(accounts).size !== accounts.length)
@@ -26,11 +23,9 @@ export function planFinancialRefresh(input: {
   if (explicit && (!start || !end)) throw new Error("Both start and end are required for a fixed period");
   const endMs = explicit ? Date.parse(end!) : now;
   if (!Number.isFinite(endMs) || endMs > now || endMs <= MINIMUM) throw new Error("Invalid financial refresh end");
-
-  const startMs = explicit ? Date.parse(start!) : provenIncrementalStart(accounts, runs);
+  const startMs = explicit ? Date.parse(start!) : provenIncrementalStart(accounts, runs, input.source ? [input.source] : REQUIRED_SOURCES);
   if (!Number.isFinite(startMs) || startMs < MINIMUM || startMs >= endMs) throw new Error("Invalid financial refresh start");
   if (explicit && (startMs - BRT_OFFSET_MS) % BRT_DAY_MS !== 0) throw new Error("Start must be BRT midnight");
-
   const periods: Array<{ start: string; end: string }> = [];
   for (let cursor = startMs; cursor < endMs;) {
     const next = Math.min(cursor + MAX_CHUNK_MS, endMs);
@@ -39,20 +34,18 @@ export function planFinancialRefresh(input: {
   }
   return { accounts, mode: explicit ? "period" : "incremental", requested: { start: explicit ? new Date(startMs).toISOString() : null, end: new Date(endMs).toISOString() }, periods };
 }
-
-function provenIncrementalStart(accounts: string[], runs: Run[]) {
-  const accountCoverage = accounts.map(account => Math.min(...REQUIRED_SOURCES.map(source => contiguousEnd(account, source, runs))));
+function provenIncrementalStart(accounts: string[], runs: Run[], sources: readonly string[]) {
+  const accountCoverage = accounts.map(account => Math.min(...sources.map(source => contiguousEnd(account, source, runs))));
   const coverageEnd = Math.min(...accountCoverage);
   if (coverageEnd <= MINIMUM) return MINIMUM;
   const overlapped = Math.max(MINIMUM, coverageEnd - 7 * BRT_DAY_MS);
   return Math.floor((overlapped - BRT_OFFSET_MS) / BRT_DAY_MS) * BRT_DAY_MS + BRT_OFFSET_MS;
 }
-
 function contiguousEnd(account: string, source: string, runs: Run[]) {
   const intervals: Array<[number, number]> = [];
   for (const run of runs) {
-    if (run.status !== "complete") continue;
-    const accountSummary = run.summary?.accounts?.find(item => item.account === account);
+    if (!["complete", "partial"].includes(run.status)) continue;
+    const accountSummary = run.summary?.accounts?.find(item => item.account === importerAccountName(account));
     const result = accountSummary?.sources?.find(item => item.source === source);
     if (!result || result.status !== "complete" || result.coverageWarning || !result.coverage?.start || !result.coverage?.end) continue;
     const start = Date.parse(result.coverage.start), end = Date.parse(result.coverage.end);
@@ -61,8 +54,20 @@ function contiguousEnd(account: string, source: string, runs: Run[]) {
   intervals.sort((a, b) => a[0] - b[0]);
   let cursor = MINIMUM;
   for (const [start, end] of intervals) {
-    if (start > cursor + 1000) break;
+    if (start > cursor) break;
     if (end > cursor) cursor = end;
   }
   return cursor;
+}
+// Each source has its own contiguous cursor. Partial runs can still prove a
+// successful source; warnings and gaps never establish full coverage.
+export function planFinancialRefreshWork(input: Parameters<typeof planFinancialRefresh>[0]) {
+  return input.accounts.flatMap(account => REQUIRED_SOURCES.flatMap(source => {
+    return planFinancialRefresh({...input, accounts:[account], source}).periods.map(period => ({account,source,period}));
+  }));
+}
+export function financialRetryPatch(attemptCount: number, now = Date.now()) {
+  return { status: "retry", attempt_count: Math.max(0, attemptCount - 1),
+    processing_error: null, processed_at: null, locked_at: null,
+    next_attempt_at: new Date(now + 5 * 60_000).toISOString() };
 }

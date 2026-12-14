@@ -3,7 +3,15 @@
   "base": "2dcd498552fe676dab94575bde8d4f0df6c8ae6a",
   "files": [
     ".smart-deploy-plan.json",
-    "docs/financial-refresh-worker.md"
+    "docs/financial-refresh-corrective-gmud.md",
+    "docs/financial-refresh-worker.md",
+    "lib/financial-refresh-planner.ts",
+    "lib/financial-refresh-queue.ts",
+    "scripts/financial-refresh-core.mjs",
+    "scripts/import-financial-refresh.mjs",
+    "tests/financial-refresh-core.test.mjs",
+    "tests/financial-refresh-planner.test.ts",
+    "tests/financial-refresh-queue.test.ts"
   ],
   "dependenciesChanged": false
 }

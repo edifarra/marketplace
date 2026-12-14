@@ -13,7 +13,7 @@ function fixture() {
  complete:async(...args:any[])=>outcomes.push(['complete',...args]),fail:async(...args:any[])=>outcomes.push(['fail',...args]),
  execute:async(_exe:string,args:string[])=>{
   const get=(name:string)=>args.find(a=>a.startsWith(name+'='))!.slice(name.length+1);
-  const account=get('--accounts'),source=get('--sources'),runId=get('--run-id');calls.push({account,source,start:get('--start')});
+  const account=get('--accounts'),source=get('--sources'),runId=get('--run-id');calls.push({account,source,start:get('--start'),end:get('--end')});
   const waiting=source==='mp_settlement_report'&&account==='ML-GI';
   const blocked=source==='mp_settlement_report'&&account==='ML MEI';
   const result={runId,status:waiting||blocked?'partial':'complete',accounts:[{account,sources:[{source,status:waiting?'waiting':blocked?'blocked':'complete',failureKind:waiting?'waiting':blocked?'definitive':undefined,coverage:{start:get('--start'),end:get('--end')}}]}]};
@@ -40,4 +40,27 @@ it('definitive failures are surfaced after independent sources finish',async()=>
  const f=fixture();
  await processFinancialRefreshActivity({id:'r',attempt_count:1,raw_payload:{accounts:['ML-ED','ML-MEI'],start:'2026-10-01T03:00:00Z',end:'2026-11-01T03:00:00Z'}},f.deps);
  assert.equal(f.calls.length,4);assert.equal(f.outcomes[0][0],'fail');assert.equal(f.updates.length,0);
+});
+
+it('worker passes only the explicit interval, independent of history, and preserves it on retry',async()=>{
+ const f=fixture();
+ const start='2026-11-02T03:00:00.000Z',end='2026-12-13T18:42:23.456Z';
+ f.runs.push({id:'unrelated',status:'partial',summary:{accounts:[{account:'ML-ED',sources:[{source:'mp_payments',status:'complete',coverage:{start:'2026-10-01T03:00:00Z',end:'2026-12-01T03:00:00Z'}}]}]}});
+ const activity={id:'explicit',attempt_count:1,raw_payload:{accounts:['ML-ED','ML-GI'],start,end}};
+ await processFinancialRefreshActivity(activity,f.deps);
+ const plan=f.history.find(h=>h.stage==='financial_refresh_plan').details;
+ for(const account of ['ML-ED','ML-GI'])for(const source of ['mp_settlement_report','mp_payments']) {
+  const chunks=plan.work.filter((w:any)=>w.account===account&&w.source===source);
+  assert.equal(chunks[0].period.start,start);assert.equal(chunks.at(-1).period.end,end);
+  for(let i=0;i<chunks.length;i++) {
+   assert.ok(Date.parse(chunks[i].period.start)>=Date.parse(start));
+   assert.ok(Date.parse(chunks[i].period.end)<=Date.parse(end));
+   if(i)assert.equal(chunks[i].period.start,chunks[i-1].period.end);
+  }
+ }
+ for(const call of f.calls){assert.ok(Date.parse(call.start)>=Date.parse(start));assert.ok(Date.parse(call.end)<=Date.parse(end));}
+ f.calls.length=0;
+ await processFinancialRefreshActivity(activity,f.deps);
+ assert.equal(f.calls.length,1);assert.equal(f.calls[0].start,start);
+ assert.equal(activity.raw_payload.start,start);assert.equal(activity.raw_payload.end,end);
 });

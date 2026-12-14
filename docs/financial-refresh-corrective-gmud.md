@@ -22,7 +22,7 @@ Relatórios ED 104665552 e GI 104665553: pending na primeira execução e proces
 ## Validação
 
 31 testes financeiros passaram: datas reais ED/GI, fim intradiário, pending/processed/failed, repetição e identidades históricas, limites de tentativa, lacunas e execução isolada com dependências simuladas. Typecheck passou antes do commit. Testes usam metadados reais armazenados e fixtures locais; nenhum importador foi executado contra produção.
-Build inicial bloqueado por permissão de junction do Next.js; repetição com permissão ampliada em andamento no fechamento. Smart Check e dry-run serão registrados após o commit. Não foi afirmada homologação financeira real nem conciliação integral.
+Build inicial bloqueado por permissão de junction do Next.js; repetição com permissão ampliada passou. Smart Check sobre o baseline confirmado (23 testes, typecheck e build) e Smart Deploy dry-run passaram após o commit 3665c1e85b31ba1f9c5fb0eb245cb6ee3c4bb88f. Não foi afirmada homologação financeira real nem conciliação integral.
 
 ## Impacto e publicação
 
@@ -43,3 +43,15 @@ pm2 status marketplace-worker
 ```
 
 Antes de publicar, consultar novamente a atividade. Não reenviar enquanto existir solicitação em retry/processing. Qualquer cancelamento, reativação ou edição da fila requer autorização específica; eventual status error por esgotamento das tentativas antigas não é corrigido manualmente por esta GMUD.
+
+## Complemento da validação final
+
+A suíte integral do candidato 3665c1e foi executada pelos 123 arquivos *.test do repositório, com o runner existente e concorrência 2: 1119 testes aprovados, zero falhas, zero cancelamentos e zero ignorados. A preparação do ambiente de testes SQL e subprocessos exigiu permissão ampliada local. Nenhuma importação financeira foi executada em produção.
+
+Quatro testes adicionais executam o worker com dependências simuladas e o código real do importador com API/banco simulados. Confirmam: datas explícitas sem expansão histórica, divisão em blocos sem ultrapassar os limites e retry estável; pending sem POST nem download; processed com um download e filtro do fim exclusivo; tarefa já aceita ainda ausente da listagem sem POST substituto. Os testes adicionais passaram. A suíte integral será repetida sobre os arquivos finais, seguida das verificações do commit complementar.
+
+O padrão operacional documentado é início/fim explícitos, determinados pelo ChatGPT após avaliar o histórico. O modo incremental legado continua compatível, mas não é a recomendação padrão. Nenhuma mudança funcional, migration ou estrutura nova foi necessária neste complemento.
+
+Consulta final somente leitura: atividade 98504ccb-c0d4-4fbd-a5cd-3a76ae9e7a5c preservada em error, attempt_count 4 e mensagem de interrupção por autorização do operador para evitar geração repetida de extratos. Não foi reativada, reenviada ou editada. O erro de configuração da ML-MEI e configurações externas permanecem fora do escopo. Publicação aguarda autorização separada.
+
+Arquivos deste complemento: docs/financial-refresh-worker.md, docs/financial-refresh-corrective-gmud.md, tests/financial-refresh-core.test.mjs, tests/financial-refresh-queue.test.ts e plano cumulativo gerado pelo commit:smart. O impacto cumulativo permanece Vercel sim, worker VPS sim, git pull sim, npm ci não, reinício do worker sim; sem migrations.

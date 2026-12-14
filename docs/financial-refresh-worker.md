@@ -12,15 +12,19 @@ O pedido não altera a migração de hierarquia financeira. `ORDER_ID` e `PAYMEN
 
 Use um UUID novo por operação lógica. Repetir o mesmo UUID e os mesmos parâmetros retorna a mesma atividade; reutilizá-lo com parâmetros diferentes falha. Enquanto houver atividade `queued`, `retry` ou `processing` para qualquer conta em comum, um novo pedido concorrente é recusado.
 
-Atualizar todas as contas por cobertura incremental até agora:
+O fluxo operacional padrão do ChatGPT é uma solicitação com **início e fim explícitos**. Antes de solicitar, o ChatGPT consulta o histórico por conta/fonte, avalia lacunas, limitações e relatórios disponíveis, e determina a janela necessária. Não usar a última movimentação como prova de cobertura nem ampliar a janela automaticamente por aviso de cobertura parcial.
+
+O worker respeita exatamente `[p_start, p_end)`: início inclusivo e fim exclusivo. A divisão em blocos de até 31 dias permanece dentro desses limites, sem sobreposição de sete dias e sem retorno automático a 01/10/2026 no modo explícito. O arredondamento de datas do relatório pelo Mercado Pago não amplia a janela de importação: linhas fora do intervalo original são excluídas. CSV com apenas datas não comprova um corte intradiário; o dia incompleto é excluído e a limitação permanece registrada.
+
+Exemplo de solicitação explícita para todas as contas (ilustrativo; **não executar** sem determinação do período e autorização operacional):
 
 ```sql
 select *
 from public.request_financial_refresh(
   '2ab901bc-1047-4c0d-a417-93c0a8c4c7ef'::uuid,
   array['ML-ED','ML-GI','ML-MEI']::text[],
-  null::timestamptz,
-  null::timestamptz
+  '2026-12-01 00:00:00-03'::timestamptz,
+  '2026-12-13 17:00:00-03'::timestamptz
 );
 ```
 
@@ -36,7 +40,7 @@ from public.request_financial_refresh(
 );
 ```
 
-Parâmetros: `p_request_id uuid`, `p_accounts text[]` (um ou mais de `ML-ED`, `ML-GI`, `ML-MEI`), `p_start timestamptz` e `p_end timestamptz`. Para modo incremental, ambos os limites devem ser `NULL`. Para período fixo, ambos são obrigatórios; início à meia-noite de São Paulo, após 01/10/2026, fim não futuro e fim exclusivo. O worker divide janelas maiores que 31 dias em blocos aceitos pelo importador.
+Parâmetros: `p_request_id uuid`, `p_accounts text[]` (um ou mais de `ML-ED`, `ML-GI`, `ML-MEI`), `p_start timestamptz` e `p_end timestamptz`. No fluxo padrão, ambos os limites são obrigatórios. O modo incremental legado continua disponível com ambos `NULL`, mas não é o padrão operacional do ChatGPT. Para período fixo, início à meia-noite de São Paulo, a partir de 01/10/2026, fim não futuro e fim exclusivo. O worker divide janelas maiores que 31 dias em blocos aceitos pelo importador.
 
 ## Consultar andamento e resultado
 
@@ -57,7 +61,7 @@ where activity_id = '2ab901bc-1047-4c0d-a417-93c0a8c4c7ef'::uuid
 order by created_at;
 ```
 
-Atividade `queued`/`retry` = pendente; `processing` = em andamento; `processed` com `details.status='complete'` = concluída; `processed` com `details.status='partial'` ou uma etapa parcial = parcial; `error` = falha após esgotar retries. Falhas de uma chamada aparecem como etapa `financial_refresh_chunk` e incluem `financialImportRunId` quando o importador chegou a iniciar. O worker registra só códigos/estados, não respostas HTTP brutas nem credenciais.
+Atividade `queued`/`retry` = pendente; `processing` = em andamento; `processed` com `details.status='complete'` = concluída; `processed` com `details.status='partial'` ou uma etapa parcial = parcial; `error` = falha definitiva, esgotamento de retries ou interrupção operacional registrada; verificar o histórico para distinguir a causa. Falhas de uma chamada aparecem como etapa `financial_refresh_chunk` e incluem `financialImportRunId` quando o importador chegou a iniciar. O worker registra só códigos/estados, não respostas HTTP brutas nem credenciais.
 
 Para conferir a execução financeira e o período de cada conta/fonte:
 
@@ -78,13 +82,15 @@ order by started_at;
 
 As linhas `financial_statement_entries` são observações imutáveis. `inserted` mede novos registros; `replayed` mede observações existentes selecionadas de novo na fotografia; chamadas repetidas não criam novos movimentos pela chave única existente. `financial_api_responses` preserva a evidência integral e fica restrita aos papéis de backend.
 
-## Incremental, atraso e reprocessamento
+## Reaproveitamento, retries e modo incremental legado
 
-O início incremental é calculado por conta/fonte a partir de execuções `complete`, intervalos contíguos e `coverage` persistida; usa o menor fim comprovado entre `mp_settlement_report` e `mp_payments`. A janela recente de sete dias é consultada novamente para capturar disponibilização tardia. Cobertura parcial, lacunas e simples última data de movimento não avançam o cursor. Sem faixa completa comprovada, começa em 01/10/2026. No estado observado antes desta GMUD, as importações existentes eram `partial`, portanto a primeira solicitação reconsulta desde esse limite histórico em blocos.
+Relatórios compatíveis precisam ter o mesmo início solicitado, cobrir o fim solicitado dentro do arredondamento diário BRT aceito e ter sido gerados após o corte. Relatório `processed` é baixado e filtrado; `pending`/`processing`/`in_process` é aguardado, sem novo pedido de geração. Evidência de POST aceito também evita repetição enquanto a tarefa ainda não aparece na lista. Relatórios incompatíveis não comprovam cobertura e não são utilizados para inventar uma faixa completa.
 
-O CSV de extrato tem limitações da própria configuração. Em particular, quando `include_withdraw=false`, o importador registra aviso de cobertura e esse intervalo não avança a cobertura completa do extrato. O pedido pode permanecer parcial até essa limitação externa ser corrigida; repetir a coleta não prova a presença de saques ausentes. Um relatório ainda não pronto ou falha de autenticação/API deixa a etapa parcial/falha e não permite pular para o bloco seguinte.
+Durante a mesma solicitação, o plano e o corte são preservados no histórico existente. Chunks concluídos são reaproveitados nos retries. Espera por relatório libera o lease por cinco minutos e não consome tentativa de falha; falhas transitórias usam o retry normal. Falha definitiva de uma fonte não bloqueia o avanço das outras contas/fontes. Só a sequência da fonte com lacuna é interrompida; não se salta essa lacuna.
 
-Após reinicialização, a fila reavalia um lease expirado; o importador usa IDs de execução novos. A unicidade das observações financeiras impede duplicar lançamentos embora novas respostas de API possam ser preservadas. Erro terminal exige pedido novo com UUID novo após confirmar que não existe pedido ativo. Para retomar uma falha, use modo incremental, que volta à última cobertura completa conhecida com sobreposição; nunca escolha um fim a partir da última movimentação.
+Quando `include_withdraw=false`, a cobertura continua parcial, sem inferir saques. Nenhuma configuração externa é alterada. Uma fonte completa dentro de uma execução `partial` mantém sua cobertura individual comprovada. No modo incremental legado, o início considera apenas intervalos contíguos por conta/fonte, com sobreposição de sete dias e mínimo em 01/10/2026 na ausência de cobertura. Essas regras de ampliação **não se aplicam a pedidos explícitos**.
+
+Após reinicialização, a fila reavalia o lease expirado; as observações mantêm a deduplicação existente. Em falha terminal, o ChatGPT deve revisar o histórico, determinar início/fim explícitos e verificar ausência de solicitação ativa antes de propor uma nova operação. Não reativar, editar ou reenviar automaticamente a atividade interrompida `98504ccb-c0d4-4fbd-a5cd-3a76ae9e7a5c`. Qualquer intervenção nessa atividade exige autorização específica. O erro de configuração da ML-MEI permanece fora desta GMUD.
 
 ## Conciliação depois da importação
 

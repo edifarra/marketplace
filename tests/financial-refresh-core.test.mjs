@@ -42,3 +42,51 @@ test('waiting and definitive API failures remain distinct',()=>{
  for(const httpStatus of [429,500,503])assert.equal(failureKind({httpStatus}),'retryable');
  for(const httpStatus of [400,401,403,404])assert.equal(failureKind({httpStatus}),'definitive');
 });
+
+import * as importCore from '../scripts/financial-import-core.mjs';
+import * as refreshCore from '../scripts/financial-refresh-core.mjs';
+import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+
+async function simulatedImporter(state, {accepted=false}={}) {
+ const calls=[],logs=[],stored=[];
+ const report={id:'104665552',status:state,begin_date:october.start,end_date:'2026-11-02T02:59:59Z',date_created:'2026-12-13T22:34:29.404335Z',file_name:state==='processed'?'ed.csv':''};
+ const account={id:'ed',name:'ML-ED',marketplace:'mercado_livre',access_token:'test-only',token_expires_at:'2099-01-01T00:00:00Z'};
+ const db={from(table){let op='read',rows;const q={select(){return q},eq(){return q},contains(){return q},limit(){return q},order(){return q},range(){return q},insert(v){op='insert';rows=v;return q},update(v){op='update';rows=v;return q},upsert(v){op='upsert';rows=v;return q},then(resolve,reject){
+  let data=[];
+  if(table==='config_marketplace_accounts')data=[account];
+  else if(table==='financial_api_responses'&&op==='read')data=accepted?[{id:'accepted-post'}]:[];
+  else if(table==='financial_statement_entries'&&op==='upsert'){stored.push(...rows);data=rows;}
+  return Promise.resolve({data,error:null}).then(resolve,reject);
+ }};return q;}};
+ const process={argv:['node','importer','--write','--generate-reports','--accounts=ML-ED','--sources=mp_settlement_report',`--start=${october.start}`,`--end=${october.end}`],cwd:()=>'.',env:{NEXT_PUBLIC_SUPABASE_URL:'https://ukfefrdaivqzxeeknmqr.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'test-only'}};
+ const fetch=async(url,options)=>{
+  calls.push({path:new URL(url).pathname,method:options.method});
+  assert.equal(options.method,'GET','existing compatible report must never cause a POST');
+  if(String(url).endsWith('/config'))return new Response(JSON.stringify({include_withdraw:true,separator:','}));
+  if(String(url).endsWith('/list'))return new Response(JSON.stringify(state==='invisible'?[]:[report]));
+  if(String(url).endsWith('/ed.csv'))return new Response('SOURCE_ID,TRANSACTION_TYPE,SETTLEMENT_DATE,REAL_AMOUNT\n1,SETTLEMENT,2026-10-31T23:59:59-03:00,10\n2,SETTLEMENT,2026-11-01T00:00:00-03:00,20');
+  throw new Error('Unexpected simulated API path');
+ };
+ const source=readFileSync('scripts/import-financial-refresh.mjs','utf8').replace(/^import .*;\r?\n/gm,'');
+ const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+ const bindings={...importCore,...refreshCore,nextEnv:{loadEnvConfig(){}},createClient:()=>db,randomUUID,writeFileSync(){throw new Error('Unexpected output file')},process,console:{log:value=>logs.push(value)},fetch};
+ await new AsyncFunction(...Object.keys(bindings),source)(...Object.values(bindings));
+ return {calls,stored,summary:JSON.parse(logs.at(-1))};
+}
+test('actual importer reuses a compatible pending report without generation or download',async()=>{
+ const result=await simulatedImporter('pending');
+ assert.deepEqual(result.calls.map(c=>c.path.split('/').at(-1)),['config','list']);
+ assert.equal(result.summary.accounts[0].sources[0].failureKind,'waiting');assert.equal(result.stored.length,0);
+});
+test('actual importer downloads processed report once and excludes the original exclusive end',async()=>{
+ const result=await simulatedImporter('processed');
+ assert.equal(result.calls.filter(c=>c.path.endsWith('/ed.csv')).length,1);
+ assert.equal(result.summary.accounts[0].sources[0].selectedReport.id,'104665552');
+ assert.equal(result.stored.length,1);assert.equal(result.stored[0].original_payload.SOURCE_ID,'1');
+ assert.deepEqual(result.summary.window,october);
+});
+test('accepted task absent from list is awaited without a replacement POST',async()=>{
+ const result=await simulatedImporter('invisible',{accepted:true});
+ assert.equal(result.summary.accounts[0].sources[0].failureKind,'waiting');assert.equal(result.calls.length,2);
+});

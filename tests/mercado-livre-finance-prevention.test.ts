@@ -1,5 +1,6 @@
 import {loadPage,elements,memoryDatabase} from './helpers/page-harness';
 import {linkedSalePaymentFinance,loadAllSalesRows} from '../lib/sales-data';
+import * as salesData from '../lib/sales-data';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -80,7 +81,7 @@ test('sales page uses linked Mercado Pago net and shipping charges without an im
   payment('flex','payment-2',44.90,10.99,43.40,[charge('fees','fee',12.49)])
  ]});
  const page=loadPage('app/vendas/page.tsx',{
-  '@/lib/supabase-admin':{supabaseAdmin:()=>db},'@/lib/sales-data':{linkedSalePaymentFinance,loadAllSalesRows},
+  '@/lib/supabase-admin':{supabaseAdmin:()=>db},'@/lib/sales-data':salesData,
   '@/lib/mercado-livre-sale-finance':{confirmedSaleFinance},
   '@/lib/sales-fulfillment':{deferredShipping:()=>null,overduePrintedLabel:()=>false,saleShippingAction:()=>null,saleLabelPrintedAt:()=>null,extractSaleShipping:(raw:any)=>raw.payload?.shipment ?? {}}
  }).default;
@@ -92,6 +93,15 @@ test('sales page uses linked Mercado Pago net and shipping charges without an im
  const logistics=(id:string)=>rows.find((r:any)=>r.id===id).details.find((d:any)=>d.label==='Despesa logística nos pagamentos').value;
  assert.match(logistics('conventional'),/^-.*27,49/);assert.match(logistics('flex'),/0,00/);
  assert.ok(!db.calls.some(call=>call.table==='financial_statement_entries'));
+ assert.deepEqual(db.calls.filter(call=>call.table==='marketplace_payment_finance' && call.method==='in').map(call=>call.args),
+  [['sale_id',['conventional','flex']]]);
+ db.calls.length=0;
+ await page({searchParams:Promise.resolve({orderId:'conventional'})});
+ assert.deepEqual(db.calls.filter(call=>call.table==='marketplace_payment_finance' && call.method==='in').map(call=>call.args),
+  [['sale_id',['conventional']]]);
+ db.calls.length=0;
+ await page({searchParams:Promise.resolve({orderId:'shopee'})});
+ assert.ok(!db.calls.some(call=>call.table==='marketplace_payment_finance'));
  const sale={id:'conventional',order_id:'conventional',marketplace:'mercado_livre',raw_data:raw('xd_drop_off','payment-1')};
  const linked=payment('conventional','payment-1',34.99,16.99,19.94,[]);
  assert.equal(linkedSalePaymentFinance(sale,'xd_drop_off',[{...linked,account_id:'other-store'}]),null);

@@ -35,16 +35,38 @@ export type LinkedPaymentFinance = {
   charges: unknown;
 };
 
+export function hasSalePaymentContext(sale: Row, logisticsType: unknown) {
+  const order = sale.raw_data?.payload?.order;
+  return sale.marketplace === "mercado_livre"
+    && ["xd_drop_off", "self_service"].includes(String(logisticsType))
+    && order?.status === "paid" && Boolean(sale.raw_data?.marketplace_account_id)
+    && Array.isArray(order.payments) && order.payments.length > 0
+    && order.payments.every((payment: Row) => String(payment?.id ?? "") !== "");
+}
+
+export async function loadSalePaymentBatches(
+  saleIds: string[],
+  fetchPage: (ids: string[], from: number, to: number) => PromiseLike<{ data: LinkedPaymentFinance[] | null; error: { message: string } | null }>
+) {
+  // Keep the PostgREST URL bounded even when the page shows the entire history.
+  const batchSize = 150;
+  const batches = [];
+  for (let offset = 0; offset < saleIds.length; offset += batchSize) {
+    const ids = saleIds.slice(offset, offset + batchSize);
+    batches.push(loadAllSalesRows((from, to) => fetchPage(ids, from, to), "marketplace_payment_finance"));
+  }
+  return (await Promise.all(batches)).flat();
+}
+
 // Operational sale totals come from the linked current payment observations.
 // Charges describe the official net and are never deducted from it again.
 export function linkedSalePaymentFinance(sale: Row, logisticsType: unknown, payments: LinkedPaymentFinance[]) {
-  if (sale.marketplace !== "mercado_livre" || !["xd_drop_off", "self_service"].includes(String(logisticsType))) return null;
+  if (!hasSalePaymentContext(sale, logisticsType)) return null;
   const order = sale.raw_data?.payload?.order;
-  if (order?.status !== "paid" || !Array.isArray(order.payments)) return null;
 
   const accountId = sale.raw_data?.marketplace_account_id;
   const expectedIds = new Set<string>(order.payments.map((payment: Row) => String(payment?.id ?? "")));
-  if (!accountId || expectedIds.has("") || expectedIds.size !== payments.length) return null;
+  if (expectedIds.size !== payments.length) return null;
 
   let net = 0;
   let approved = 0;

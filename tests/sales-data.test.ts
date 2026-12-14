@@ -1,7 +1,19 @@
 import { confirmedSaleFinance } from '../lib/mercado-livre-sale-finance';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { linkedSalePaymentFinance, loadAllSalesRows } from '../lib/sales-data';
+import { loadAllSalesRows, loadSalePaymentBatches } from '../lib/sales-data';
+import * as salesData from '../lib/sales-data';
+
+test('loads financial observations in bounded batches and skips an empty selection', async () => {
+  const calls: Array<[number, number, number]> = [];
+  const fetchPage = async (ids: string[], from: number, to: number) => {
+    calls.push([ids.length, from, to]);
+    return {data: [], error: null};
+  };
+  await loadSalePaymentBatches([], fetchPage);
+  await loadSalePaymentBatches(Array.from({length: 301}, (_, i) => String(i)), fetchPage);
+  assert.deepEqual(calls, [[150, 0, 499], [150, 0, 499], [1, 0, 499]]);
+});
 
 test('loads items and successful audits beyond the first API page for recent sales', async () => {
   const all = Array.from({length: 1034}, (_, i) => ({venda_id: `sale-${i}`, sku: `SKU-${i}`, status: 'success'}));
@@ -52,7 +64,7 @@ test('sales page joins recent items and audits across API pages and preserves re
   const page=loadPage('app/vendas/page.tsx',{
     '@/lib/supabase-admin':{supabaseAdmin:()=>db},
     '@/lib/mercado-livre-sale-finance':{confirmedSaleFinance},
-    '@/lib/sales-data':{linkedSalePaymentFinance,loadAllSalesRows},
+    '@/lib/sales-data':salesData,
     '@/lib/sales-fulfillment':{deferredShipping:()=>null,overduePrintedLabel:()=>false,saleShippingAction:()=>null,saleLabelPrintedAt:()=>null,extractSaleShipping:()=>({})}
   }).default;
   const tree=await page({});

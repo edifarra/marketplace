@@ -1,5 +1,5 @@
 import { confirmedSaleFinance } from "@/lib/mercado-livre-sale-finance";
-import { linkedSalePaymentFinance, loadAllSalesRows, type LinkedPaymentFinance } from "@/lib/sales-data";
+import { hasSalePaymentContext, linkedSalePaymentFinance, loadAllSalesRows, loadSalePaymentBatches, type LinkedPaymentFinance } from "@/lib/sales-data";
 import { Sidebar } from "../components/sidebar";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { SalesGrid, type SaleGridRow } from "./sales-grid";
@@ -22,16 +22,44 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
   const orderIdFilter = String(urlParams?.orderId || "").trim().toLocaleUpperCase("pt-BR");
   const skuFilter = normalizeSku(urlParams?.sku);
   const db = supabaseAdmin();
-  const [sales, items, accounts, products, inventoryAudits, payments] = await Promise.all([
+  const [sales, items, accounts, products, inventoryAudits] = await Promise.all([
     loadAllSalesRows((from, to) => db.from("venda").select("id,marketplace,order_id,status_original,valor_produtos,valor_frete,valor_taxas,valor_descontos,valor_liquido,data_venda,shipment_id,raw_data,created_at,updated_at,status_venda(internal_status,description)").order("data_venda", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id").range(from, to), "venda"),
     loadAllSalesRows((from, to) => db.from("venda_item").select("venda_id,sku,quantidade,valor_unitario,valor_total").order("id").range(from, to), "venda_item"),
     loadAllSalesRows((from, to) => db.from("config_marketplace_accounts").select("id,name,nickname,marketplace,seller_id,account_id,shop_id").order("id").range(from, to), "config_marketplace_accounts"),
     loadAllSalesRows((from, to) => db.from("products").select("sku,title").order("id").range(from, to), "products"),
-    loadAllSalesRows((from, to) => db.from("venda_estoque_auditoria").select("venda_id,sku,status,mensagem,estoque_fisico,estoque_disponivel,reservas_ativas,estoque_disponivel_esperado,checked_at").order("id").range(from, to), "venda_estoque_auditoria"),
-    loadAllSalesRows((from, to) => db.from("marketplace_payment_finance")
-      .select("sale_id,account_id,order_id_official,payment_id,currency,status,approved_at,effective_release_at,transaction_amount,transaction_amount_refunded,net_received_amount,shipping_amount,charges:current_snapshot->charges")
-      .not("sale_id", "is", null).order("account_id").order("payment_id").range(from, to), "marketplace_payment_finance")
+    loadAllSalesRows((from, to) => db.from("venda_estoque_auditoria").select("venda_id,sku,status,mensagem,estoque_fisico,estoque_disponivel,reservas_ativas,estoque_disponivel_esperado,checked_at").order("id").range(from, to), "venda_estoque_auditoria")
   ]);
+  const salesRows = sales as unknown as Sale[];
+  const itemMap = new Map<string, Array<Record<string, unknown>>>();
+  for (const item of items) itemMap.set(String(item.venda_id), [...(itemMap.get(String(item.venda_id)) || []), item]);
+  const packagesMatchingOrder = new Set<string>();
+  const packagesMatchingSku = new Set<string>();
+  const matchingSaleIds = new Set<string>();
+  if (orderIdFilter || skuFilter) {
+    for (const sale of salesRows) {
+      const matchesOrder = orderIdFilter && sale.order_id.toLocaleUpperCase("pt-BR").includes(orderIdFilter);
+      const matchesSku = skuFilter && itemMap.get(sale.id)?.some(item => normalizeSku(item.sku).includes(skuFilter));
+      if (!matchesOrder && !matchesSku) continue;
+      const key = salePackageKey(sale);
+      if (key) {
+        if (matchesOrder) packagesMatchingOrder.add(key);
+        if (matchesSku) packagesMatchingSku.add(key);
+      }
+      else if ((!orderIdFilter || matchesOrder) && (!skuFilter || matchesSku)) matchingSaleIds.add(sale.id);
+    }
+  }
+  const visibleSales = (!orderIdFilter && !skuFilter) ? salesRows : salesRows.filter(sale => {
+    if (matchingSaleIds.has(sale.id)) return true;
+    const key = salePackageKey(sale);
+    return key && (!orderIdFilter || packagesMatchingOrder.has(key)) && (!skuFilter || packagesMatchingSku.has(key));
+  });
+  const financeIds = visibleSales.filter(sale => {
+    const shipping = extractSaleShipping(sale.raw_data || {});
+    return hasSalePaymentContext(sale, shipping.logistic?.type ?? shipping.logistic_type);
+  }).map(sale => sale.id);
+  const payments = await loadSalePaymentBatches(financeIds, (ids, from, to) => db.from("marketplace_payment_finance")
+      .select("sale_id,account_id,order_id_official,payment_id,currency,status,approved_at,effective_release_at,transaction_amount,transaction_amount_refunded,net_received_amount,shipping_amount,charges:current_snapshot->charges")
+      .in("sale_id", ids).order("account_id").order("payment_id").range(from, to));
   const paymentsBySale = new Map<string, LinkedPaymentFinance[]>();
   for (const payment of payments) {
     const linked = paymentsBySale.get(payment.sale_id);
@@ -48,11 +76,9 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
       ? `${sale.marketplace}:${accountId}:shipment:${sale.shipment_id}`
       : `${sale.marketplace}:${accountId}:order:${sale.order_id}`;
   })).size;
-  const itemMap = new Map<string, Array<Record<string, unknown>>>();
-  for (const item of items || []) itemMap.set(String(item.venda_id), [...(itemMap.get(String(item.venda_id)) || []), item]);
   const auditMap = new Map<string, Array<Record<string, unknown>>>();
   for (const audit of inventoryAudits || []) auditMap.set(String(audit.venda_id), [...(auditMap.get(String(audit.venda_id)) || []), audit]);
-  const sortedSales = ((sales || []) as unknown as Sale[]).sort(compareSales);
+  const sortedSales = visibleSales.sort(compareSales);
   const rows = sortedSales.map((sale): SaleGridRow => {
     const raw = sale.raw_data || {};
     const financial = raw.financial_capture as {state?:string;commercial_net?:number|null} | undefined;
@@ -80,9 +106,7 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     return {
       id: sale.id,
       accountId: String(raw.marketplace_account_id || ""),
-      packId: sale.marketplace === "mercado_livre"
-        ? firstText((raw.payload as Record<string, any> | undefined)?.order?.pack_id, (raw.sale_identifiers as any)?.identifiers?.find((identifier: any) => identifier.identifierType === "PACK_ID")?.identifierValue) || null
-        : null,
+      packId: salePackId(sale) || null,
       orderIds: [sale.order_id],
       shipmentIds: sale.shipment_id ? [sale.shipment_id] : [],
       numericTotals: {
@@ -241,6 +265,19 @@ function extractCustomer(raw: Record<string, unknown>, marketplace: string) {
 
 function firstText(...values: unknown[]) {
   return values.map((value) => typeof value === "string" || typeof value === "number" ? String(value).trim() : "").find(Boolean) || "";
+}
+
+function salePackId(sale: Sale) {
+  if (sale.marketplace !== "mercado_livre") return "";
+  const raw = sale.raw_data || {};
+  return firstText((raw.payload as Record<string, any> | undefined)?.order?.pack_id,
+    (raw.sale_identifiers as any)?.identifiers?.find((identifier: any) => identifier.identifierType === "PACK_ID")?.identifierValue);
+}
+
+function salePackageKey(sale: Sale) {
+  const accountId = sale.raw_data?.marketplace_account_id;
+  const packId = salePackId(sale);
+  return accountId && packId ? `${accountId}\u0000${packId}` : "";
 }
 
 function normalizeSku(value: unknown) {

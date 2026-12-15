@@ -100,9 +100,14 @@ export async function runMarketplaceWorker() {
         log("marketplace_claim_reconciliation_completed", { claims });
       }
       if (Date.now() - lastConversationSyncAt >= workerDefaults.conversationSyncIntervalMs) {
-        const sync = await reconcileEligibleMarketplaceMessages();
-        lastConversationSyncAt = Date.now();
-        log("marketplace_conversation_reconciliation_completed", { sync });
+        try {
+          const sync = await reconcileEligibleMarketplaceMessages();
+          log("marketplace_conversation_reconciliation_completed", { sync });
+        } catch (error) {
+          log("marketplace_conversation_reconciliation_failed", { error: errorMessage(error) });
+        } finally {
+          lastConversationSyncAt = Date.now();
+        }
       }
       const result = await processMarketplaceQueue(batchSize, { includeFinancialRefresh: true });
       const outgoing = await processOutgoingActivities(batchSize);

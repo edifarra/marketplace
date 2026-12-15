@@ -14,9 +14,9 @@ const idleDelayMaxMs = integerEnv("MARKETPLACE_WORKER_IDLE_MAX_MS", workerDefaul
 const errorDelayMinMs = integerEnv("MARKETPLACE_WORKER_ERROR_MIN_MS", 5_000, 1_000, 300_000);
 const errorDelayMaxMs = integerEnv("MARKETPLACE_WORKER_ERROR_MAX_MS", 60_000, errorDelayMinMs, 600_000);
 const validateOnly = process.env.MARKETPLACE_WORKER_VALIDATE_ONLY === "1";
-const conversationSyncIntervalMs = integerEnv(
-  "MARKETPLACE_CONVERSATION_RECONCILIATION_INTERVAL_MS",
-  workerDefaults.conversationSyncIntervalMs,
+const claimsSyncIntervalMs = integerEnv(
+  "MARKETPLACE_CLAIM_RECONCILIATION_INTERVAL_MS",
+  workerDefaults.claimsSyncIntervalMs,
   60_000,
   60 * 60_000
 );
@@ -77,6 +77,7 @@ export async function runMarketplaceWorker() {
   let emptyCycles = 0;
   let errorCycles = 0;
   let lastConversationSyncAt = 0;
+  let lastClaimsSyncAt = 0;
   let lastCaseSyncAt = 0;
 
   log("worker_started", {
@@ -93,11 +94,15 @@ export async function runMarketplaceWorker() {
   while (running) {
     const startedAt = Date.now();
     try {
-      if (Date.now() - lastConversationSyncAt >= conversationSyncIntervalMs) {
-        const sync = await syncMarketplaceConversationsSafetyNet();
+      if (Date.now() - lastClaimsSyncAt >= claimsSyncIntervalMs) {
         const claims = await reconcileMarketplaceClaims();
+        lastClaimsSyncAt = Date.now();
+        log("marketplace_claim_reconciliation_completed", { claims });
+      }
+      if (Date.now() - lastConversationSyncAt >= workerDefaults.conversationSyncIntervalMs) {
+        const sync = await syncMarketplaceConversationsSafetyNet();
         lastConversationSyncAt = Date.now();
-        log("marketplace_conversation_reconciliation_completed", { sync, claims });
+        log("marketplace_conversation_reconciliation_completed", { sync });
       }
       const result = await processMarketplaceQueue(batchSize, { includeFinancialRefresh: true });
       const outgoing = await processOutgoingActivities(batchSize);

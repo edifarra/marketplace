@@ -21,7 +21,7 @@ module.exports = {
         MARKETPLACE_WORKER_BATCH_SIZE: "5",
         MARKETPLACE_WORKER_IDLE_MIN_MS: "2000",
         MARKETPLACE_WORKER_IDLE_MAX_MS: String(workerDefaults.idleDelayMaxMs),
-        MARKETPLACE_CONVERSATION_RECONCILIATION_INTERVAL_MS: String(workerDefaults.conversationSyncIntervalMs),
+        MARKETPLACE_CLAIM_RECONCILIATION_INTERVAL_MS: String(workerDefaults.claimsSyncIntervalMs),
         MARKETPLACE_WORKER_ERROR_MIN_MS: "5000",
         MARKETPLACE_WORKER_ERROR_MAX_MS: "60000"
       }

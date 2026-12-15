@@ -1,4 +1,5 @@
 {
   "idleDelayMaxMs": 60000,
-  "conversationSyncIntervalMs": 900000
+  "conversationSyncIntervalMs": 3600000,
+  "claimsSyncIntervalMs": 900000
 }

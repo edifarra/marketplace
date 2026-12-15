@@ -13,11 +13,12 @@ test("worker limita o backoff ocioso a 60 segundos", () => {
   assert.equal(ecosystem.apps[0].env.MARKETPLACE_WORKER_IDLE_MAX_MS, "60000");
 });
 
-test("safety net de conversas roda a cada 15 minutos", () => {
-  assert.equal(workerDefaults.conversationSyncIntervalMs, 15 * 60_000);
+test("conversas rodam a cada 60 minutos e reclamacoes a cada 15 minutos", () => {
+  assert.equal(workerDefaults.conversationSyncIntervalMs, 60 * 60_000);
 
   const ecosystem = require(path.join(root, "ecosystem.config.cjs"));
-  assert.equal(ecosystem.apps[0].env.MARKETPLACE_CONVERSATION_RECONCILIATION_INTERVAL_MS, "900000");
+  assert.equal(workerDefaults.claimsSyncIntervalMs, 15 * 60_000);
+  assert.equal(ecosystem.apps[0].env.MARKETPLACE_CLAIM_RECONCILIATION_INTERVAL_MS, "900000");
 });
 
 test("webhook Shopee code 10 continua no caminho imediato de uma conversa", () => {

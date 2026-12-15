@@ -108,6 +108,13 @@ export async function getMercadoLivrePostSaleConversation(path: string, account:
   return mlGet(withQuery(messagePath, { tag: "post_sale", mark_as_read: "false" }), accessToken) as Promise<Record<string, any>>;
 }
 
+export function getMercadoLivreReconciliationResource(path: string, token: string, offset?: number) {
+  const resource = offset === undefined
+    ? withQuery(path, { api_version: "4" })
+    : withQuery(mercadoLivreMessageResourcePath(path), { tag: "post_sale", mark_as_read: "false", limit: "1", offset: String(offset) });
+  return mlGet(resource, token, {}, AbortSignal.timeout(15_000)) as Promise<Record<string, any>>;
+}
+
 export async function getMercadoLivreAttachment(attachmentId: string, tag: string, account: MarketplaceAccountConfig) {
   const accessToken = await getValidMercadoLivreAccessToken(account);
   const query = new URLSearchParams({ tag: tag || "post_sale", site_id: "MLB" });

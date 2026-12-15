@@ -1,5 +1,6 @@
+import { reconcilePendingMessages, scanRecentMessages } from "./pending-message-reconciliation";
 import { localMercadoLivreOrderForPack, linkMercadoLivreConversationOrder, preserveMercadoLivreOrderLink } from "./mercado-livre-pack-resolution";
-import { latestShopeeMessageId, reconcileShopeeChatManagement } from "./shopee-chat-management-state";
+import { latestShopeeMessageId, reconcileShopeeChatManagement, validShopeeMessageId } from "./shopee-chat-management-state";
 import { assertChatReplyChannel, isChatConversation } from "./marketplace-conversation-scope";
 import { createHash } from "crypto";
 import { revalidatePath } from "next/cache";
@@ -13,6 +14,7 @@ import {
   getMercadoLivrePostSaleConversation,
   getMercadoLivrePostSaleMessage,
   getMercadoLivreResource,
+  getMercadoLivreReconciliationResource,
   getMercadoLivreUnreadPostSaleMessages,
   sendMercadoLivrePostSaleMessage
 } from "./mercado-livre";
@@ -139,6 +141,158 @@ async function syncMercadoLivreConversationsIncrementalWithCache(cache: Reconcil
     }
   }
   return results;
+}
+
+type PendingMessageAccount = ShopeeAccountConfig & { seller_id?: string | null };
+type PendingMessageRow = {
+  id: string;
+  marketplace: string;
+  marketplace_account_id: string;
+  conversation_type: string;
+  external_conversation_id: string;
+  external_status: string | null;
+  conversation_path: string | null;
+  pack_id: string | null;
+  seller_id: string | null;
+  updated_at: string;
+  last_incoming_at: string | null;
+  account: PendingMessageAccount;
+};
+
+type PendingMessageChange = {
+  status: "answered" | "closed" | "review" | "blocked";
+  externalStatus: string | null;
+  messages: MarketplaceMessageWrite[];
+};
+
+export async function reconcileEligibleMarketplaceMessages() {
+  const db = supabaseAdmin();
+  return reconcilePendingMessages<PendingMessageRow, PendingMessageChange>({
+    select: async () => {
+      const result = await db.rpc("select_pending_message_reconciliation").throwOnError();
+      if (!Array.isArray(result.data)) throw new Error("Invalid pending conversation selection");
+      return result.data as PendingMessageRow[];
+    },
+    inspect: inspectPendingMarketplaceMessage,
+    persist: async (row, change, cutoff) => {
+      const result = await db.rpc("apply_pending_message_reconciliation", {
+        p_id: row.id,
+        p_account_id: row.marketplace_account_id,
+        p_updated_at: row.updated_at,
+        p_status: change.status,
+        p_external_status: change.externalStatus,
+        p_cutoff: new Date(cutoff).toISOString(),
+        p_messages: change.messages
+      }).throwOnError();
+      return result.data === true;
+    }
+  });
+}
+
+async function inspectPendingMarketplaceMessage(row: PendingMessageRow, cutoff: number): Promise<PendingMessageChange | undefined> {
+  const { account } = row;
+  const token = account.access_token;
+  if (account.id !== row.marketplace_account_id || account.marketplace !== row.marketplace || !token
+    || ["inactive", "disconnected"].includes(account.status || "")
+    || (account.token_expires_at && Date.parse(account.token_expires_at) <= Date.now())) return;
+  if (row.conversation_type === "question") {
+    const question = await getMercadoLivreReconciliationResource("/questions/" + encodeURIComponent(row.external_conversation_id), token);
+    if (String(question.id) !== row.external_conversation_id || !question.status) throw new Error("Invalid question response");
+    const status = String(question.status).toUpperCase();
+    const removed = question.deleted_from_listing === true;
+    if (status === "UNANSWERED" && !removed) return;
+    const sentAt = isoDate(question.answer?.date_created);
+    const messages = sentAt && Date.parse(sentAt) >= cutoff
+      ? [messageWrite(row.id, "answer:" + row.external_conversation_id, "outgoing", String(question.answer.text || ""),
+        String(account.seller_id || account.account_id || ""), account.name, sentAt, question.answer)]
+      : [];
+    return {
+      status: status === "ANSWERED" ? "answered" : removed || isClosedQuestion(status) ? "closed" : "review",
+      externalStatus: removed ? status + " / REMOVED_FROM_LISTING" : status,
+      messages
+    };
+  }
+  if (row.marketplace === "shopee") return inspectPendingShopeeChat(row, token, cutoff);
+  return inspectPendingMercadoLivreChat(row, token, cutoff);
+}
+
+async function inspectPendingShopeeChat(row: PendingMessageRow, token: string, cutoff: number): Promise<PendingMessageChange | undefined> {
+  const { account } = row;
+  const shopId = account.shop_id || account.account_id;
+  if (!shopId) throw new Error("Missing Shopee shop ID");
+  const client = createShopeeClient(await getShopeeOAuthConfig(account));
+  const pages = new Map<string, { messages: Record<string, any>[]; next?: string }>();
+  const load = async (cursor: string) => {
+    const cached = pages.get(cursor);
+    if (cached) return cached;
+    const receipt = await client.getConversationMessages(token, shopId, row.external_conversation_id, cursor, 1);
+    const response = receipt.response as Record<string, any> | undefined;
+    if (receipt.error || !Array.isArray(response?.messages)) throw new Error("Invalid Shopee message page");
+    if (response.messages.length > 1) throw new Error("Unexpected Shopee page size");
+    const next = response.page_result?.next_offset;
+    const page = { messages: response.messages, next: next ? String(next) : undefined };
+    pages.set(cursor, page);
+    return page;
+  };
+  const identify = (message: Record<string, any>) => ({
+    id: validShopeeMessageId(message.message_id ?? message.id),
+    time: Date.parse(shopeeDate(message) || ""),
+    relevant: !isShopeeOutOfStockReminder(message)
+  });
+  const direction = (message: Record<string, any>) => shopeeMessageDirection(message, isShopeeSellerMessage(message, account));
+  const probe = await scanRecentMessages(load, identify, cutoff, true);
+  const decisive = probe.at(-1);
+  if (!decisive || !identify(decisive).relevant || direction(decisive) !== "outgoing" || identify(decisive).time > Date.now()
+    || identify(decisive).time < Date.parse(row.last_incoming_at || "")) return;
+  const recent = await scanRecentMessages(load, identify, cutoff);
+  return {
+    status: "answered",
+    externalStatus: row.external_status,
+    messages: recent.map(item => messageWrite(row.id, identify(item).id, direction(item),
+      shopeeMessageText(item), String(item.from_id || item.sender_id || ""),
+      direction(item) === "outgoing" ? account.name : "", shopeeDate(item)!, item))
+  };
+}
+
+async function inspectPendingMercadoLivreChat(row: PendingMessageRow, token: string, cutoff: number): Promise<PendingMessageChange | undefined> {
+  const { account } = row;
+  const seller = String(account.seller_id || account.account_id || "");
+  const path = row.conversation_path || (row.pack_id && seller ? "/packs/" + row.pack_id + "/sellers/" + seller : "");
+  if (!path || !seller || parseMercadoLivreConversationPath(path).sellerId !== seller) throw new Error("Missing Mercado Livre conversation identity");
+  assertMercadoLivrePostSaleOwnership({ conversation_path: path }, account, row);
+  const initial = await getMercadoLivreReconciliationResource(path, token, 0);
+  const externalStatus = String(initial.conversation_status?.status || "").toLowerCase();
+  const normalize = (remote: Record<string, any>) => {
+    assertMercadoLivrePostSaleOwnership(remote, account, { ...row, conversation_path: path });
+    const messages = normalizeMercadoLivrePostSale(remote, seller, account.id);
+    if (messages.some(({ raw, senderId }) => !senderId || !isoDate(
+      raw.message_date?.created || raw.date_created || raw.created_at || raw.date || raw.date_received
+    ))) throw new Error("Invalid Mercado Livre message identity or timestamp");
+    return messages;
+  };
+  const latest = normalize(initial)[0];
+  const rejected = latest?.status === "rejected" || latest?.moderation?.status === "rejected";
+  const status = externalStatus === "blocked" || rejected ? "blocked"
+    : ["closed", "inactive"].includes(externalStatus) ? "closed"
+    : externalStatus === "active" && latest?.direction === "outgoing" && Date.parse(latest.sentAt) >= cutoff && Date.parse(latest.sentAt) <= Date.now()
+      && !(Date.parse(latest.sentAt) < Date.parse(row.last_incoming_at || "")) ? "answered" : undefined;
+  if (!status) return;
+  const recent = await scanRecentMessages(async cursor => {
+    const offset = Number(cursor);
+    const remote = offset === 0 ? initial : await getMercadoLivreReconciliationResource(path, token, offset);
+    const messages = normalize(remote);
+    const paging = remote.paging;
+    if (messages.length > 1 || (paging && (Number(paging.offset) !== offset || Number(paging.limit) !== 1))) {
+      throw new Error("Invalid Mercado Livre message page");
+    }
+    return { messages, next: paging && offset + 1 < Number(paging.total) ? String(offset + 1) : undefined };
+  }, item => ({ id: item.messageId, time: Date.parse(item.sentAt), relevant: true }), cutoff);
+  return {
+    status,
+    externalStatus: rejected ? "rejected" : externalStatus,
+    messages: recent.map(item => messageWrite(row.id, item.messageId, item.direction, item.text, item.senderId || "",
+      "", item.sentAt, item.raw, { accountId: account.id, externalKey: "ml-message:" + item.messageId }))
+  };
 }
 
 export async function syncMarketplaceConversationsSafetyNet() {

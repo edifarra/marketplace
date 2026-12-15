@@ -4,9 +4,18 @@
   "files": [
     ".smart-deploy-plan.json",
     "ecosystem.config.cjs",
+    "lib/marketplace-conversations.ts",
+    "lib/marketplaces/shopee/client.ts",
+    "lib/mercado-livre.ts",
+    "lib/pending-message-reconciliation.ts",
     "scripts/marketplace-worker-defaults.json",
     "scripts/marketplace-worker.ts",
-    "tests/marketplace-worker-intervals.test.ts"
+    "scripts/smart-test-runner.mjs",
+    "supabase/migrations/20261215030000_apply_pending_message_reconciliation.sql",
+    "tests/marketplace-worker-intervals.test.ts",
+    "tests/pending-marketplace-message-adapter.test.ts",
+    "tests/pending-message-reconciliation-sql.test.mjs",
+    "tests/pending-message-reconciliation.test.ts"
   ],
   "dependenciesChanged": false
 }

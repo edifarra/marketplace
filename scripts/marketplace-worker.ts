@@ -1,6 +1,6 @@
 import { loadEnvConfig } from "@next/env";
 import { processMarketplaceQueue } from "../lib/marketplace-queue-worker";
-import { syncMarketplaceConversationsSafetyNet } from "../lib/marketplace-conversations";
+import { reconcileEligibleMarketplaceMessages } from "../lib/marketplace-conversations";
 import { processOutgoingActivities } from "../lib/outgoing-activities";
 import workerDefaults from "./marketplace-worker-defaults.json";
 import { reconcileMarketplaceClaims } from "../lib/marketplace-claim-service";
@@ -100,7 +100,7 @@ export async function runMarketplaceWorker() {
         log("marketplace_claim_reconciliation_completed", { claims });
       }
       if (Date.now() - lastConversationSyncAt >= workerDefaults.conversationSyncIntervalMs) {
-        const sync = await syncMarketplaceConversationsSafetyNet();
+        const sync = await reconcileEligibleMarketplaceMessages();
         lastConversationSyncAt = Date.now();
         log("marketplace_conversation_reconciliation_completed", { sync });
       }

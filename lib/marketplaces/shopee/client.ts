@@ -181,9 +181,9 @@ export class ShopeeClient {
     });
   }
 
-  async getConversationMessages(accessToken: string, shopId: string | number, conversationId: string, offset: number | string = 0, pageSize = 50) {
+  async getConversationMessages(accessToken: string, shopId: string | number, conversationId: string, offset: number | string = 0, pageSize = 50, signal?: AbortSignal) {
     return this.signedRequest<Record<string, unknown>>("/api/v2/sellerchat/get_message", {
-      accessToken, shopId, query: { conversation_id: conversationId, offset, page_size: Math.min(Math.max(pageSize, 1), 50) }
+      accessToken, shopId, signal, query: { conversation_id: conversationId, offset, page_size: Math.min(Math.max(pageSize, 1), 50) }
     });
   }
 

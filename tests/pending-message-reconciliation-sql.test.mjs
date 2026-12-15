@@ -54,8 +54,8 @@ test("pending selection and guarded persistence use the real PostgreSQL function
     assert.equal(await apply(snapshot), false);
     assert.equal((await db.query("select count(*)::int as count from marketplace_conversation_messages")).rows[0].count, 0);
     const fresh = (await select()).find(row => row.id === chat.id);
-    assert.equal(await apply(fresh), true);
-    assert.equal(await apply(fresh), false);
+    const attempts = await Promise.all([apply(fresh), apply(fresh)]);
+    assert.deepEqual(attempts.sort(), [false, true]);
     assert.deepEqual((await db.query("select external_message_id from marketplace_conversation_messages")).rows, [{ external_message_id: "101" }]);
     assert.deepEqual((await select()).map(row => row.external_conversation_id), ["ML-ED"]);
     assert.equal((await db.query("select has_function_privilege('authenticated','select_pending_message_reconciliation()','execute') as allowed")).rows[0].allowed, false);

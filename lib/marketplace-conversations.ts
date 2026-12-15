@@ -194,7 +194,9 @@ async function inspectPendingMarketplaceMessage(row: PendingMessageRow, cutoff: 
   const token = account.access_token;
   if (account.id !== row.marketplace_account_id || account.marketplace !== row.marketplace || !token
     || ["inactive", "disconnected"].includes(account.status || "")
-    || (account.token_expires_at && Date.parse(account.token_expires_at) <= Date.now())) return;
+    || (account.token_expires_at && Date.parse(account.token_expires_at) <= Date.now())) {
+    throw new Error("Unavailable reconciliation account or access token");
+  }
   if (row.conversation_type === "question") {
     const question = await getMercadoLivreReconciliationResource("/questions/" + encodeURIComponent(row.external_conversation_id), token);
     if (String(question.id) !== row.external_conversation_id || !question.status) throw new Error("Invalid question response");
@@ -225,7 +227,7 @@ async function inspectPendingShopeeChat(row: PendingMessageRow, token: string, c
   const load = async (cursor: string) => {
     const cached = pages.get(cursor);
     if (cached) return cached;
-    const receipt = await client.getConversationMessages(token, shopId, row.external_conversation_id, cursor, 1);
+    const receipt = await client.getConversationMessages(token, shopId, row.external_conversation_id, cursor, 1, AbortSignal.timeout(15_000));
     const response = receipt.response as Record<string, any> | undefined;
     if (receipt.error || !Array.isArray(response?.messages)) throw new Error("Invalid Shopee message page");
     if (response.messages.length > 1) throw new Error("Unexpected Shopee page size");

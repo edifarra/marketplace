@@ -7,6 +7,9 @@ const question = {
   external_conversation_id: "10", external_status: "UNANSWERED", updated_at: "2026-12-15T02:00:00Z",
   account: { id: "ml", marketplace: "mercado_livre", access_token: "test", seller_id: "111" }
 };
+const postSale = {
+  ...question, conversation_type: "post_sale", external_status: "active", conversation_path: "/packs/99/sellers/111"
+};
 const chat = {
   ...question, id: "local-chat", marketplace: "shopee", marketplace_account_id: "sp",
   conversation_type: "chat", external_conversation_id: "20", external_status: "NOT_INFORMED",
@@ -18,7 +21,6 @@ const chat = {
 };
 
 test("actual worker adapter emits only the expected requests and writes", async (t) => {
-  t.mock.method(process, "emitWarning", () => {});
   const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const originalKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.fixture.invalid";
@@ -43,12 +45,14 @@ test("actual worker adapter emits only the expected requests and writes", async 
     { rows: [question], gets: 1, writes: 1, status: "ANSWERED", messages: 1 },
     { rows: [question], gets: 1, writes: 1, status: "CLOSED", messages: 0 },
     { rows: [question], gets: 1, writes: 0, fails: true },
+    { rows: [postSale], gets: 1, writes: 0 },
+    { rows: [postSale], gets: 1, writes: 1, closedChat: true, messages: 0 },
     { rows: [chat], gets: 4, writes: 1, messages: 3 },
     { rows: [chat], gets: 1, writes: 0, old: true },
     { rows: [chat], gets: 1, writes: 0, badCursor: true }
   ]) {
     let selects = 0, gets = 0, writes = 0;
-    const mock = t.mock.method(globalThis, "fetch", async (input, init) => {
+    const mock = t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith("/select_pending_message_reconciliation")) {
         selects++;
@@ -58,13 +62,23 @@ test("actual worker adapter emits only the expected requests and writes", async 
         writes++;
         const body = JSON.parse(String(init?.body));
         assert.equal(body.p_messages.length, scenario.messages);
-        assert.ok(body.p_messages.every(message => Date.parse(message.sent_at) >= Date.parse(body.p_cutoff)));
+        assert.ok(body.p_messages.every((message: { sent_at: string }) => Date.parse(message.sent_at) >= Date.parse(body.p_cutoff)));
         return Response.json(true);
       }
       assert.equal(init?.method ?? "GET", "GET");
       gets++;
       if (scenario.fails) return Response.json({}, { status: 503 });
       if (url.hostname === "api.mercadolibre.com") {
+        if (url.pathname.startsWith("/messages/")) {
+          assert.equal(url.pathname, "/messages/packs/99/sellers/111");
+          assert.equal(url.searchParams.get("mark_as_read"), "false");
+          assert.equal(url.searchParams.get("limit"), "1");
+          return Response.json({
+            conversation_status: { path: "/packs/99/sellers/111", status: scenario.closedChat ? "blocked" : "active" },
+            paging: { limit: 1, offset: 0, total: 300 },
+            messages: [{ id: "ml-1", from: { user_id: "333" }, date_created: new Date((current - 3700) * 1000) }]
+          });
+        }
         assert.equal(url.pathname, "/questions/10");
         assert.equal(url.searchParams.get("api_version"), "4");
         return Response.json({

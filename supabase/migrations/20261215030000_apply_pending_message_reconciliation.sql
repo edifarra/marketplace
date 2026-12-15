@@ -98,7 +98,7 @@ as $$
         'redirect_uri', a.redirect_uri, 'api_base_url', a.api_base_url
       ) as account
     from public.marketplace_conversations c
-    join public.config_marketplace_accounts a on a.id = c.marketplace_account_id and a.marketplace = c.marketplace
+    join public.config_marketplace_accounts a on a.id = c.marketplace_account_id and a.marketplace::text = c.marketplace
     where c.status = 'pending' and c.requires_response
       and a.status is distinct from 'inactive' and a.status is distinct from 'disconnected'
       and (

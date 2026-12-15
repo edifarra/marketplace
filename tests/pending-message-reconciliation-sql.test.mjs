@@ -9,8 +9,9 @@ test("pending selection and guarded persistence use the real PostgreSQL function
   try {
     await db.exec(`
       create role anon; create role authenticated; create role service_role;
+      create type public.marketplace_code as enum ('mercado_livre', 'shopee');
       create table config_marketplace_accounts (
-        id uuid primary key default gen_random_uuid(), name text, marketplace text, status text,
+        id uuid primary key default gen_random_uuid(), name text, marketplace public.marketplace_code, status text,
         account_id text, seller_id text, shop_id text, access_token text, token_expires_at timestamptz,
         client_id text, client_secret text, redirect_uri text, api_base_url text
       );
@@ -27,7 +28,7 @@ test("pending selection and guarded persistence use the real PostgreSQL function
       insert into config_marketplace_accounts(name,marketplace)
       values ('SP-ED','shopee'),('SP-GI','shopee'),('ML-ED','mercado_livre'),('ML-GI','mercado_livre'),('ML-MEI','mercado_livre');
       insert into marketplace_conversations(marketplace,marketplace_account_id,external_conversation_id,conversation_type,external_status,shopee_deleted_at)
-      select a.marketplace,a.id,a.name,case when a.marketplace='shopee' then 'chat' else 'question' end,
+      select a.marketplace::text,a.id,a.name,case when a.marketplace='shopee' then 'chat' else 'question' end,
         case when a.name='ML-ED' then 'UNANSWERED' else 'ANSWERED' end,
         case when a.name='SP-GI' then now() end
       from config_marketplace_accounts a;

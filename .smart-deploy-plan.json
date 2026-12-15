@@ -13,6 +13,7 @@
     "scripts/marketplace-worker-defaults.json",
     "scripts/marketplace-worker.ts",
     "scripts/smart-test-runner.mjs",
+    "supabase/migrations/20261214025018_reduce_marketplace_activity_retention_to_30_days.sql",
     "supabase/migrations/20261215030000_apply_pending_message_reconciliation.sql",
     "tests/marketplace-worker-intervals.test.ts",
     "tests/pending-marketplace-message-adapter.test.ts",

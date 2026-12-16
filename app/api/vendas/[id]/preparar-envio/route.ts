@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isMlMeiAccountName } from "@/lib/mercado-livre-fiscal-reader";
 import {
   emitMercadoLivreDce,
   getMercadoLivreAccountById,
@@ -48,6 +49,10 @@ async function emitDce(sale: Record<string, any>) {
   const account = accountId
     ? await getMercadoLivreAccountById(accountId)
     : await getMercadoLivreAccountForNotification(sellerId);
+
+  if (isMlMeiAccountName(account.name)) {
+    throw new Error("A ML-MEI utiliza NF-e pelo faturador do Mercado Livre. Emita ou consulte a NF-e no painel do marketplace; não emita DC-e.");
+  }
 
   try {
     await emitMercadoLivreDce(String(sale.order_id), account);

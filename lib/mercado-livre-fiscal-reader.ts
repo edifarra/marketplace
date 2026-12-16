@@ -11,10 +11,13 @@ export class MercadoLivreFiscalHttpError extends Error {
 
 type FiscalAccount = Pick<MarketplaceAccountConfig, "name" | "marketplace" | "active" | "seller_id" | "account_id">;
 
+export function isMlMeiAccountName(name: unknown): boolean {
+  return String(name || "").trim().toUpperCase().replace(/\s+/g, "-") === "ML-MEI";
+}
+
 export function meiFiscalSeller(account: FiscalAccount): string {
-  const normalized = account.name.trim().toUpperCase().replace(/\s+/g, "-");
   const seller = String(account.seller_id || account.account_id || "");
-  if (account.marketplace !== "mercado_livre" || !account.active || normalized !== "ML-MEI" || !/^\d+$/.test(seller)) {
+  if (account.marketplace !== "mercado_livre" || !account.active || !isMlMeiAccountName(account.name) || !/^\d+$/.test(seller)) {
     throw new Error("Integração fiscal restrita à conta operacional ML-MEI.");
   }
   return seller;

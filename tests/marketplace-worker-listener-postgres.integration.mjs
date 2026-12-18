@@ -56,13 +56,13 @@ try {
   await denied.connect();
   const role = (await denied.query(`
     select rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit,
-      has_table_privilege(current_user,'marketplace_activities','SELECT,INSERT,UPDATE,DELETE') as incoming,
-      has_table_privilege(current_user,'outgoing_marketplace_activities','SELECT,INSERT,UPDATE,DELETE') as outgoing
+      has_table_privilege(current_user,(select oid from pg_class where relname='marketplace_activities' and relnamespace='public'::regnamespace),'SELECT,INSERT,UPDATE,DELETE') as incoming,
+      has_table_privilege(current_user,(select oid from pg_class where relname='outgoing_marketplace_activities' and relnamespace='public'::regnamespace),'SELECT,INSERT,UPDATE,DELETE') as outgoing
     from pg_roles where rolname=current_user
   `)).rows[0];
   assert.ok(Object.values(role).every((value) => value === false));
-  await assert.rejects(denied.query("select * from marketplace_activities"), { code: "42501" });
-  await assert.rejects(denied.query("select * from claim_marketplace_activity_queue(1,true)"), { code: "42501" });
+  await assert.rejects(denied.query("select * from public.marketplace_activities"), { code: "42501" });
+  await assert.rejects(denied.query("select * from public.claim_marketplace_activity_queue(1,true)"), { code: "42501" });
   await denied.end();
   listener = start();
   await waitFor(() => ready === 2);

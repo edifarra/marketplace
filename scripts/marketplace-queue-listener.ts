@@ -7,6 +7,8 @@ export const workerQueueChannels = {
 } as const;
 export type WorkerQueue = keyof typeof workerQueueChannels;
 
+const POOLER_SUBSCRIPTION_CHECK_MS = 3_600_000;
+
 export function startMarketplaceQueueListener(
   connectionString: string,
   caPath: string,
@@ -20,10 +22,11 @@ export function startMarketplaceQueueListener(
     throw new Error("Marketplace listener requires a direct or session PostgreSQL URL and a CA file");
   }
   const ca = readFileSync(caPath, "utf8");
+  const useSessionPooler = url.hostname.endsWith(".pooler.supabase.com");
   let stopped = false;
   let failures = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let subscriptionCheck: ReturnType<typeof setInterval> | undefined;
   let client: Client | undefined;
 
   function connect() {
@@ -47,7 +50,7 @@ export function startMarketplaceQueueListener(
     const disconnected = () => {
       if (client !== session || stopped) return;
       client = undefined;
-      clearInterval(heartbeat);
+      clearInterval(subscriptionCheck);
       const delayMs = Math.min(300_000, 5_000 * 2 ** Math.min(failures, 6));
       if (failures === 0 || failures === 6) log("queue_listener_disconnected", { delayMs });
       failures++;
@@ -66,9 +69,18 @@ export function startMarketplaceQueueListener(
       failures = 0;
       log("queue_listener_ready", {});
       onReady();
-      heartbeat = setInterval(() => {
-        void session.query("SELECT 1").catch(disconnected);
-      }, 60_000);
+      // TCP keepalive reaches the pooler, but cannot verify its PostgreSQL session.
+      if (useSessionPooler) {
+        subscriptionCheck = setInterval(() => {
+          void session.query<{ channel: string }>("SELECT pg_listening_channels() AS channel")
+            .then(({ rows }) => {
+              if (!Object.values(workerQueueChannels).every((channel) => rows.some((row) => row.channel === channel))) {
+                disconnected();
+              }
+            })
+            .catch(disconnected);
+        }, POOLER_SUBSCRIPTION_CHECK_MS);
+      }
     })().catch(disconnected);
   }
 
@@ -76,7 +88,7 @@ export function startMarketplaceQueueListener(
   return async () => {
     stopped = true;
     clearTimeout(retryTimer);
-    clearInterval(heartbeat);
+    clearInterval(subscriptionCheck);
     const session = client;
     client = undefined;
     await session?.end().catch(() => {});

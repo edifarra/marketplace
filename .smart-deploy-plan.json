@@ -10,8 +10,11 @@
     "scripts/marketplace-worker.ts",
     "scripts/smart-test-runner.mjs",
     "supabase/migrations/20261218030142_marketplace_worker_queue_notifications.sql",
+    "tests/marketplace-worker-listener-postgres.integration.mjs",
     "tests/marketplace-worker-notify.test.ts",
-    "tests/marketplace-worker-queue-notifications-sql.test.mjs"
+    "tests/marketplace-worker-queue-listener.test.ts",
+    "tests/marketplace-worker-queue-notifications-sql.test.mjs",
+    "tests/run-worker-notification-postgres.sh"
   ],
   "dependenciesChanged": true
 }

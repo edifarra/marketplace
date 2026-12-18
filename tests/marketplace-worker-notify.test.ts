@@ -27,6 +27,7 @@ test("notification worker drains each lane, retains a signal during an empty cap
   let incomingWork = 10;
   let outgoingWork = 0;
   let duringEmptyCapture: (() => void) | undefined;
+  let whileIncomingBusy: (() => Promise<void>) | undefined;
   const calls: string[] = [];
   const mocks: Record<string, unknown> = {
     "@next/env": { loadEnvConfig() {} },
@@ -44,6 +45,7 @@ test("notification worker drains each lane, retains a signal during an empty cap
         calls.push("incoming");
         const claimed = Math.min(limit, incomingWork);
         incomingWork -= claimed;
+        if (claimed > 0) await whileIncomingBusy?.();
         if (!claimed) duringEmptyCapture?.();
         return { claimed, processed: claimed, failed: 0, results: [] };
       }
@@ -131,11 +133,31 @@ test("notification worker drains each lane, retains a signal during an empty cap
   assert.equal(count("incoming"), 9);
   assert.equal(count("outgoing"), 6);
   assert.equal(outgoingWork, 0);
+  // The first queue stays busy across rounds while a signal arrives for the second.
+  calls.length = 0;
+  incomingWork = 30;
+  let resume!: () => void;
+  whileIncomingBusy = () => new Promise<void>((resolve) => { resume = resolve; });
+  signal("incoming");
+  await flush();
+  assert.deepEqual(calls, ["incoming"]);
+  outgoingWork = 30;
+  signal("outgoing");
+  signal("incoming");
+  whileIncomingBusy = undefined;
+  resume();
+  await flush();
+  assert.deepEqual(calls.slice(0, 12), Array.from({ length: 6 }, () => ["incoming", "outgoing"]).flat());
+  assert.equal(incomingWork, 0);
+  assert.equal(outgoingWork, 0);
+  assert.equal(count("incoming"), 7);
+  assert.equal(count("outgoing"), 7);
+
   subprocess.emit("SIGTERM");
   await flush();
   assert.ok(closed);
   t.mock.timers.tick(hour);
   await flush();
-  assert.equal(count("incoming"), 9);
-  assert.equal(count("outgoing"), 6);
+  assert.equal(count("incoming"), 7);
+  assert.equal(count("outgoing"), 7);
 });

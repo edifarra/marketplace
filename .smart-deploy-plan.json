@@ -1,25 +1,16 @@
 {
   "schemaVersion": 1,
-  "base": "e822982e96f68663563143d62a6d05885aed24be",
+  "base": "91ce80d28e23a62cbe8b88610b9d2fd38533db31",
   "files": [
     ".smart-deploy-plan.json",
-    "app/api/chats/sync/route.ts",
-    "ecosystem.config.cjs",
-    "lib/marketplace-conversations.ts",
-    "lib/marketplaces/shopee/client.ts",
-    "lib/mercado-livre.ts",
-    "lib/pending-message-reconciliation.ts",
-    "proxy.ts",
-    "scripts/marketplace-worker-defaults.json",
+    "docs/marketplace-worker-queue-notifications.md",
+    "package-lock.json",
+    "package.json",
+    "scripts/marketplace-queue-listener.ts",
     "scripts/marketplace-worker.ts",
     "scripts/smart-test-runner.mjs",
-    "supabase/migrations/20261214025018_reduce_marketplace_activity_retention_to_30_days.sql",
-    "supabase/migrations/20261215030000_apply_pending_message_reconciliation.sql",
-    "tests/marketplace-worker-intervals.test.ts",
-    "tests/pending-marketplace-message-adapter.test.ts",
-    "tests/pending-message-reconciliation-sql.test.mjs",
-    "tests/pending-message-reconciliation.test.ts",
-    "vercel.json"
+    "supabase/migrations/20261218030142_marketplace_worker_queue_notifications.sql",
+    "tests/marketplace-worker-queue-notifications-sql.test.mjs"
   ],
-  "dependenciesChanged": false
+  "dependenciesChanged": true
 }

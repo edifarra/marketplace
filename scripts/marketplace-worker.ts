@@ -6,6 +6,8 @@ import workerDefaults from "./marketplace-worker-defaults.json";
 import { reconcileMarketplaceClaims } from "../lib/marketplace-claim-service";
 import { scheduleCaseReconciliation, CASE_RECONCILIATION_MS } from "../lib/marketplace-case-reconciliation";
 
+import { startMarketplaceQueueListener, type WorkerQueue } from "./marketplace-queue-listener";
+
 loadEnvConfig(process.cwd());
 
 const batchSize = integerEnv("MARKETPLACE_WORKER_BATCH_SIZE", 5, 1, 50);
@@ -74,6 +76,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 
 export async function runMarketplaceWorker() {
+  if (process.env.MARKETPLACE_WORKER_QUEUE_MODE === "notify") return runNotificationWorker();
   let emptyCycles = 0;
   let errorCycles = 0;
   let lastConversationSyncAt = 0;
@@ -155,6 +158,101 @@ export async function runMarketplaceWorker() {
 
   stopMemoryTelemetry();
   log("worker_stopped", { pid: process.pid });
+}
+
+
+async function runNotificationWorker() {
+  const queues = ["incoming", "outgoing"] as const;
+  const pending = new Set<WorkerQueue>();
+  const retryAt = { incoming: 0, outgoing: 0 };
+  const failures = { incoming: 0, outgoing: 0 };
+  function signal(queue: WorkerQueue) {
+    pending.add(queue);
+    wakeSleep?.();
+  }
+  function signalBoth() {
+    queues.forEach(signal);
+  }
+  const stopListener = startMarketplaceQueueListener(
+    process.env.MARKETPLACE_WORKER_LISTENER_DATABASE_URL ?? "",
+    process.env.MARKETPLACE_WORKER_LISTENER_CA_FILE ?? "",
+    signalBoth,
+    signal,
+    log
+  );
+  const safetyIntervalMs = 3_600_000;
+  const safetyTimer = setInterval(signalBoth, safetyIntervalMs);
+  const schedules = [
+    { name: "claim", interval: claimsSyncIntervalMs, run: async () => {
+      log("marketplace_claim_reconciliation_completed", { claims: await reconcileMarketplaceClaims() });
+      return true;
+    } },
+    { name: "conversation", interval: workerDefaults.conversationSyncIntervalMs, run: async () => {
+      log("marketplace_conversation_reconciliation_completed", { sync: await reconcileEligibleMarketplaceMessages() });
+      return true;
+    } },
+    { name: "case", interval: CASE_RECONCILIATION_MS, run: async () => {
+      const cases = await scheduleCaseReconciliation(undefined, 1);
+      log("marketplace_case_reconciliation_checked", cases);
+      return cases.drained;
+    } }
+  ].map((job) => ({ ...job, nextAt: 0 }));
+
+  log("worker_started", { pid: process.pid, batchSize, queueMode: "notify", safetyIntervalMs });
+  startMemoryTelemetry();
+  try {
+    while (running) {
+      // Clear the signal before awaiting the RPC so signals during the capture survive.
+      // Run one batch per queue before checking the scheduled jobs again.
+      for (const queue of queues) {
+        if (!running || retryAt[queue] > Date.now() || !pending.delete(queue)) continue;
+        try {
+          if (await processSignaledQueue(queue) > 0) pending.add(queue);
+          failures[queue] = 0;
+          retryAt[queue] = 0;
+        } catch (error) {
+          const delayMs = exponentialDelay(errorDelayMinMs, errorDelayMaxMs, ++failures[queue]);
+          retryAt[queue] = Date.now() + delayMs;
+          pending.add(queue);
+          log("queue_processing_error", { queue, delayMs, error: errorMessage(error) });
+        }
+      }
+      for (const job of schedules) {
+        if (!running || job.nextAt > Date.now()) continue;
+        try {
+          const drained = await job.run();
+          job.nextAt = Date.now() + (drained ? job.interval : 0);
+        } catch (error) {
+          job.nextAt = Date.now() + (job.name === "conversation" ? job.interval : errorDelayMinMs);
+          log("marketplace_scheduled_reconciliation_failed", { job: job.name, error: errorMessage(error) });
+        }
+      }
+      const nextAt = Math.min(...schedules.map((job) => job.nextAt), ...Array.from(pending, (queue) => retryAt[queue]));
+      const delayMs = nextAt - Date.now();
+      if (delayMs > 0) await sleep(delayMs);
+    }
+  } finally {
+    clearInterval(safetyTimer);
+    await stopListener();
+    stopMemoryTelemetry();
+    log("worker_stopped", { pid: process.pid });
+  }
+}
+
+async function processSignaledQueue(queue: WorkerQueue) {
+  if (queue === "incoming") {
+    const result = await processMarketplaceQueue(batchSize, { includeFinancialRefresh: true });
+    if (result.claimed > 0) {
+      log("batch_completed", { queue, claimed: result.claimed, processed: result.processed, failed: result.failed });
+      for (const item of result.results.filter((entry) => !entry.ok)) log("activity_failed", item);
+    }
+    return result.claimed;
+  }
+  const result = await processOutgoingActivities(batchSize);
+  if (result.claimed > 0) {
+    log("batch_completed", { queue, outgoingClaimed: result.claimed, outgoingCompleted: result.completed, outgoingFailed: result.failed });
+  }
+  return result.claimed;
 }
 
 function sleep(delayMs: number) {

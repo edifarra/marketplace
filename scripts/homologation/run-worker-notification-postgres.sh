@@ -44,4 +44,4 @@ INSERT INTO outgoing_marketplace_activities(destination,activity_type,sku) VALUE
 SQL
 psql -Xq -v ON_ERROR_STOP=1 -f supabase/migrations/20261218030142_marketplace_worker_queue_notifications.sql
 tail -n +78 supabase/migrations/20261213184118_marketplace_worker_financial_refresh.sql | psql -Xq -v ON_ERROR_STOP=1
-node --import tsx "./tests/marketplace-worker-listener-postgres.integration.mjs"
+node --import tsx "./scripts/homologation/marketplace-worker-listener-postgres.mjs"

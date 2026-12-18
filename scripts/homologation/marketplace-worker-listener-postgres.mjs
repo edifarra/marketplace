@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { readFileSync, readlinkSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "pg";
-import { startMarketplaceQueueListener } from "../scripts/marketplace-queue-listener.ts";
+import { startMarketplaceQueueListener } from "../marketplace-queue-listener.ts";
 
 assert.match(process.env.PGHOST ?? "", /^\/tmp\/gmud-notify-homolog\.[^/]+\/db$/);
 assert.equal(process.env.PGPORT, "55471");

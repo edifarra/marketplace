@@ -10,6 +10,7 @@
     "scripts/marketplace-worker.ts",
     "scripts/smart-test-runner.mjs",
     "supabase/migrations/20261218030142_marketplace_worker_queue_notifications.sql",
+    "tests/marketplace-worker-notify.test.ts",
     "tests/marketplace-worker-queue-notifications-sql.test.mjs"
   ],
   "dependenciesChanged": true

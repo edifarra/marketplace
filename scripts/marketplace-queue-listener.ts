@@ -37,7 +37,9 @@ export function startMarketplaceQueueListener(
       query_timeout: 10_000
     });
     client = session;
+    let subscribed = false;
     session.on("notification", ({ channel }) => {
+      if (!subscribed) return;
       if (client !== session || stopped) return;
       if (channel === workerQueueChannels.incoming) onQueue("incoming");
       if (channel === workerQueueChannels.outgoing) onQueue("outgoing");
@@ -60,6 +62,7 @@ export function startMarketplaceQueueListener(
       await session.query(`LISTEN ${workerQueueChannels.incoming}`);
       await session.query(`LISTEN ${workerQueueChannels.outgoing}`);
       if (client !== session || stopped) return;
+      subscribed = true;
       failures = 0;
       log("queue_listener_ready", {});
       onReady();

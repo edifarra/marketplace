@@ -38,15 +38,19 @@ export function isDocumentationFile(file) {
 }
 
 export function buildWorkerFileSet(rootDir, entry = "scripts/marketplace-worker.ts") {
+  // The financial queue launches this CLI via execFile, not a static import.
+  // Traverse its imports too, otherwise a parser-only fix can skip the VPS.
+  const subprocesses = entry === "scripts/marketplace-worker.ts" ? ["scripts/import-financial-refresh.mjs"] : [];
   const result = new Set([
     normalizeFile(entry),
+    ...subprocesses,
     "ecosystem.config.cjs",
     "scripts/register-server-only.cjs",
     "scripts/smart-worker-supervisor.mjs",
     "scripts/smart-worker-command.mjs",
     "scripts/smart-worker-update.mjs"
   ]);
-  const pending = [normalizeFile(entry)];
+  const pending = [normalizeFile(entry), ...subprocesses];
 
   while (pending.length) {
     const relativeFile = pending.pop();

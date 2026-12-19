@@ -68,7 +68,10 @@ test("worker infrastructure changes trigger worker deployment", () => {
     "scripts/register-server-only.cjs",
     "scripts/smart-worker-supervisor.mjs",
     "scripts/smart-worker-command.mjs",
-    "scripts/smart-worker-update.mjs"
+    "scripts/smart-worker-update.mjs",
+    "scripts/import-financial-refresh.mjs",
+    "scripts/financial-refresh-core.mjs",
+    "scripts/financial-import-core.mjs"
   ]) {
     const result = classifyChanges([file], {
       workerFiles: actualWorkerFiles

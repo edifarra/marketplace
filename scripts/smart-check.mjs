@@ -3,18 +3,30 @@ import process from "node:process";
 import { buildWorkerFileSet, classifyChanges, findRelatedTests } from "./smart-change-classifier.mjs";
 import { changedFiles, git, workingTreeDirty } from "./smart-git.mjs";
 import { assertDeploymentMetadata, readJson } from './smart-deploy-support.mjs';
+import { assertCandidate } from './smart-candidate.mjs';
 
 const rootDir = process.cwd();
 const args = new Set(process.argv.slice(2));
-const baseArg = process.argv.find((arg) => arg.startsWith("--base="))?.slice(7);
+let baseArg = process.argv.find((arg) => arg.startsWith("--base="))?.slice(7);
 try {
-  if (workingTreeDirty()) {
-    console.log('Working tree validation only: deployment metadata must be checked after committing with npm run commit:smart.');
+  if (args.has('--candidate')) {
+    if (workingTreeDirty()) throw new Error('Clean committed candidate required.');
+    const target=assertCandidate(rootDir,git(['rev-parse','HEAD']));
+    const main=git(['rev-parse','refs/remotes/origin/main^{commit}']);
+    baseArg=git(['rev-parse',`${baseArg || main}^{commit}`]);
+    git(['merge-base','--is-ancestor',baseArg,main]);
+    git(['merge-base','--is-ancestor',main,target]);
+    if (baseArg===target) throw new Error('Candidate must contain changes beyond its development base.');
+    console.log('Candidate metadata verified. Development diff only; not a production deployment plan.');
   } else {
-    const base = baseArg || process.env.SMART_DEPLOY_BASE || readJson('.smart-deploy-state.json')?.commit;
-    if (!base) throw new Error('Deployment baseline required for committed metadata validation.');
-    assertDeploymentMetadata(rootDir, git(['rev-parse', 'HEAD']), git(['rev-parse', `${base}^{commit}`]));
-    console.log('Committed deployment metadata verified.');
+    if (workingTreeDirty()) {
+      console.log('Working tree validation only: deployment metadata must be checked after committing with npm run commit:smart.');
+    } else {
+      const base = baseArg || process.env.SMART_DEPLOY_BASE || readJson('.smart-deploy-state.json')?.commit;
+      if (!base) throw new Error('Deployment baseline required for committed metadata validation.');
+      assertDeploymentMetadata(rootDir, git(['rev-parse', 'HEAD']), git(['rev-parse', `${base}^{commit}`]));
+      console.log('Committed deployment metadata verified.');
+    }
   }
 } catch (error) {
   console.error(`ERROR: ${error.message}`);

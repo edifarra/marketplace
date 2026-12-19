@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { parseTrailer } from '../scripts/smart-deploy-metadata.mjs';
 import { assertDeploymentMetadata } from '../scripts/smart-deploy-support.mjs';
+import { assertCandidate } from '../scripts/smart-candidate.mjs';
 
 test('missing, duplicated and invalid base trailers fail closed', () => {
   const valid = `Smart-Deploy-Base: ${'a'.repeat(40)}`;
@@ -34,7 +36,7 @@ function fixture(context) {
   git(['add', '.']); git(['commit', '-m', 'baseline']);
   const base = git(['rev-parse', 'HEAD']);
   fs.writeFileSync(path.join(root, '.smart-deploy-state.json'), JSON.stringify({ commit: base }));
-  return { root, git, cli, base };
+  return { root, git, cli, base, fixtureHome };
 }
 
 test('published trailerless commit is rejected early and recovered by a cumulative new commit', context => {
@@ -91,6 +93,33 @@ test('automatic commit rejects manual trailers, missing state and unstaged sourc
   const before = git(['rev-parse', 'HEAD']);
   assert.equal(cli('smart-commit', ['-m', 'no state']).status, 1);
   assert.equal(git(['rev-parse', 'HEAD']), before);
+});
+
+test('candidate can commit in a fresh GMUD checkout without any deploy state, but cannot deploy', context=>{
+  const {root,git,cli,base,fixtureHome}=fixture(context);
+  fs.rmSync(path.join(root,'.smart-deploy-state.json'));
+  fs.writeFileSync(path.join(root,'README.md'),'candidate only');
+  git(['add','README.md']);
+  assert.equal(cli('smart-commit',['--candidate','-m','no main commits']).status,1);
+  git(['switch','-c','gmud/candidate']);
+  const key=createHash('sha256').update(fixtureHome).digest('hex').slice(0,20);
+  const lock=path.join(process.platform==='win32'?path.join(fixtureHome,'AppData','Local','Temp'):'/tmp',`edifarra-marketplace-${key}.lock`);
+  fs.writeFileSync(lock,'other deployment lock',{flag:'wx'});
+  context.after(()=>fs.rmSync(lock,{force:true}));
+  const result=cli('smart-commit',['--candidate','-m','candidate without local state']);
+  assert.equal(result.status,0,result.stderr);
+  const target=git(['rev-parse','HEAD']);
+  assert.equal(assertCandidate(root,target),target);
+  git(['update-ref','refs/remotes/origin/main',base]);
+  assert.equal(git(['rev-parse','main']),base);
+  assert.equal(fs.existsSync(path.join(root,'.smart-deploy-state.json')),false);
+  assert.equal(fs.existsSync(path.join(root,'.smart-deploy-plan.json')),false);
+  assert.equal(fs.readFileSync(lock,'utf8'),'other deployment lock');
+  const check=cli('smart-check',['--candidate',`--base=${base}`]);
+  assert.equal(check.status,0,check.stderr);
+  assert.equal(cli('smart-deploy',['--dry-run',`--base=${base}`]).status,1);
+  assert.equal(cli('smart-deploy',['--execute',`--base=${base}`]).status,1);
+  assert.equal(git(['rev-parse','HEAD']),target);
 });
 
 test('zero-diff requires confirmed state and pending commits preserve metadata validation', context => {

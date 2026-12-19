@@ -48,6 +48,7 @@ for (const [name, options] of [
   ['missing SHA', { env: { VERCEL_GIT_COMMIT_SHA: '' } }],
   ['invalid SHA', { env: { VERCEL_GIT_COMMIT_SHA: '364b312' } }],
   ['missing commit message', { env: { VERCEL_GIT_COMMIT_MESSAGE: '' } }],
+  ['development candidate', { env: { VERCEL_GIT_COMMIT_MESSAGE: 'development only\n\nSmart-Deploy-Candidate: v2' } }],
   ['truncated message', { env: { VERCEL_GIT_COMMIT_MESSAGE: 'x'.repeat(2048) } }],
   ['missing plan', { missingPlan: true }],
   ['invalid JSON', { raw: '{' }],

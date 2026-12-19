@@ -1,20 +1,23 @@
 {
   "schemaVersion": 1,
-  "base": "91ce80d28e23a62cbe8b88610b9d2fd38533db31",
+  "base": "1f7de12b11a91a80370dbef88d378bf6e38feb8d",
   "files": [
     ".smart-deploy-plan.json",
-    "docs/marketplace-worker-queue-notifications.md",
-    "package-lock.json",
+    "AGENTS.md",
+    "docs/smart-deploy-v2.md",
     "package.json",
-    "scripts/homologation/marketplace-worker-listener-postgres.mjs",
-    "scripts/homologation/run-worker-notification-postgres.sh",
-    "scripts/marketplace-queue-listener.ts",
-    "scripts/marketplace-worker.ts",
-    "scripts/smart-test-runner.mjs",
-    "supabase/migrations/20261218030142_marketplace_worker_queue_notifications.sql",
-    "tests/marketplace-worker-notify.test.ts",
-    "tests/marketplace-worker-queue-listener.test.ts",
-    "tests/marketplace-worker-queue-notifications-sql.test.mjs"
+    "scripts/smart-candidate-plan.mjs",
+    "scripts/smart-candidate.mjs",
+    "scripts/smart-central-controller.mjs",
+    "scripts/smart-central-git-store.mjs",
+    "scripts/smart-central-release.mjs",
+    "scripts/smart-change-classifier.mjs",
+    "scripts/smart-check.mjs",
+    "scripts/smart-commit.mjs",
+    "tests/smart-central-release.test.mjs",
+    "tests/smart-change-classifier.test.mjs",
+    "tests/smart-commit.test.mjs",
+    "tests/smart-vercel-ignore.test.mjs"
   ],
-  "dependenciesChanged": true
+  "dependenciesChanged": false
 }

@@ -18,7 +18,8 @@
     "check:smart": "node scripts/smart-check.mjs",
     "deploy:smart": "node scripts/smart-deploy.mjs",
     "deploy:prepare": "node scripts/smart-deploy-prepare.mjs",
-    "commit:smart": "node scripts/smart-commit.mjs"
+    "commit:smart": "node scripts/smart-commit.mjs",
+    "plan:smart:candidate": "node scripts/smart-candidate-plan.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",

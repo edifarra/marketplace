@@ -8,7 +8,48 @@ test('short dates use explicit storage anchor, original preserved',()=>{assert.e
 test('CSV validates required columns and width',()=>{assert.equal(refreshRows('SOURCE_ID,TRANSACTION_TYPE,SETTLEMENT_DATE_SHORT,REAL_AMOUNT\\n190410138533,SETTLEMENT,2026-12-01,78.29'.replace('\\n','\n'),',')[0].payload.SOURCE_ID,p.SOURCE_ID);assert.throws(()=>refreshRows('SOURCE_ID,REAL_AMOUNT\n1,2',','));});
 test('report must cover cutoff and have been generated after cutoff',()=>{const r={begin_date:w.start,end_date:'2026-12-07T02:59:59Z',date_created:'2026-12-06T19:01:00Z'};assert.ok(reportMatches(r,w));assert.ok(!reportMatches({...r,date_created:'2026-12-06T18:00:00Z'},w));});
 test('identity retains duplicate occurrences and replays exact rows',()=>{const r={payload:p,raw:'a'};const rows=planRefresh([r,r],[],w);assert.notEqual(rows[0].externalId,rows[1].externalId);const prior=rows.map((x,i)=>({id:String(i),original_payload:x.payload,original_line:x.raw}));assert.deepEqual(planRefresh([r,r],prior,w).map(x=>x.reuseId),['0','1']);});
-test('mixed day and timestamp precision is blocked',()=>{const exact={...p,SETTLEMENT_DATE:'2026-12-01T10:00:00-03:00'};delete exact.SETTLEMENT_DATE_SHORT;assert.throws(()=>planRefresh([{payload:p,raw:'new'}],[{id:'1',original_payload:exact,original_line:'old'}],w),/Mixed date precision/);});
+test('mixed precision creates an immutable alternative observation, not a guessed timestamp',()=>{
+ const exact={...p,SETTLEMENT_DATE:'2026-12-01T00:00:00-03:00'};delete exact.SETTLEMENT_DATE_SHORT;
+ const old={id:'exact',source:'mp_settlement_report',original_payload:exact,original_line:'same'};
+ const row={payload:p,raw:'same'};
+ const before=JSON.stringify(old);
+ const [planned]=planRefresh([row],[old],w);
+ assert.equal(planned.reuseId,null);
+ assert.equal(planned.date,new Date(movement(exact).date).toISOString());
+ assert.match(planned.externalId,/:date:2026-12-01:1$/);
+ assert.match(planned.dateBasis,/NOT an observed timestamp/);
+ assert.equal(JSON.stringify(old),before);
+ const daily={id:'day',source:'mp_settlement_report',original_payload:planned.payload,original_line:planned.raw,external_id:planned.externalId};
+ const replay=planRefresh([row],[old,daily],w);
+ assert.equal(replay[0].reuseId,'day');
+ assert.deepEqual(importCore.selectStatementSnapshot([old,daily],replay.map(r=>r.reuseId)),[daily]);
+ const [refined]=planRefresh([{payload:exact,raw:'same'}],[daily],w);
+ assert.equal(refined.reuseId,null);
+ assert.match(refined.externalId,/:2026-12-01T03:00:00\.000Z:1$/);
+ assert.equal(planRefresh([{payload:exact,raw:'same'}],[daily,old],w)[0].reuseId,'exact');
+});
+test('same day multiplicity, different amounts and same-source timestamps are preserved',()=>{
+ const daily=[{payload:p,raw:'row'},{payload:p,raw:'row'},{payload:{...p,REAL_AMOUNT:'99.99'},raw:'changed'}];
+ const precise=['10:00:00','11:00:00'].map(time=>({payload:{...p,SETTLEMENT_DATE:`2026-12-01T${time}-03:00`,SETTLEMENT_DATE_SHORT:''},raw:time}));
+ const prior=planRefresh(precise,[],w).map((r,i)=>({id:'precise-'+i,original_payload:r.payload,original_line:r.raw,external_id:r.externalId}));
+ const first=planRefresh(daily,prior,w);
+ assert.equal(first.length,3);
+ assert.equal(new Set(first.map(r=>r.externalId)).size,3);
+ assert.ok(first.every(r=>!r.reuseId));
+ const saved=first.map((r,i)=>({id:'day-'+i,original_payload:r.payload,original_line:r.raw,external_id:r.externalId}));
+ const replay=planRefresh([...daily].reverse(),[...prior,...saved],w);
+ assert.equal(new Set(replay.map(r=>r.reuseId)).size,3);
+ assert.ok(replay.every(r=>r.reuseId.startsWith('day-')));
+ assert.deepEqual(replay.map(r=>r.externalId),first.map(r=>r.externalId));
+ assert.equal(planRefresh(precise,[...prior,...saved],w).filter(r=>r.reuseId?.startsWith('precise-')).length,2);
+});
+test('identical raw text never reuses different monetary values or changed schema',()=>{
+ const previous=[{id:'prior',original_payload:p,original_line:'same'}];
+ assert.equal(planRefresh([{payload:{...p,REAL_AMOUNT:'0.01'},raw:'same'}],previous,w)[0].reuseId,null);
+ assert.equal(planRefresh([{payload:{...p,FEE_AMOUNT:'0.01'},raw:'same'}],previous,w)[0].reuseId,null);
+ const old={...p,METADATA:'[{fixture:value}]'},current={...p,METADATA:'[{"fixture":"value"}]'};
+ assert.equal(planRefresh([{payload:current,raw:'same'}],[{id:'legacy',original_payload:old,original_line:'same'}],w)[0].reuseId,'legacy');
+});
 
 import { reportState, failureKind } from '../scripts/financial-refresh-core.mjs';
 const october={start:'2026-10-01T03:00:00.000Z',end:'2026-11-01T03:00:00.000Z'};
@@ -48,7 +89,7 @@ import * as refreshCore from '../scripts/financial-refresh-core.mjs';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
-async function simulatedImporter(state, {accepted=false}={}) {
+async function simulatedImporter(state, {accepted=false,previous=[],csv}={}) {
  const calls=[],logs=[],stored=[];
  const report={id:'104665552',status:state,begin_date:october.start,end_date:'2026-11-02T02:59:59Z',date_created:'2026-12-13T22:34:29.404335Z',file_name:state==='processed'?'ed.csv':''};
  const account={id:'ed',name:'ML-ED',marketplace:'mercado_livre',access_token:'test-only',token_expires_at:'2099-01-01T00:00:00Z'};
@@ -56,6 +97,7 @@ async function simulatedImporter(state, {accepted=false}={}) {
   let data=[];
   if(table==='config_marketplace_accounts')data=[account];
   else if(table==='financial_api_responses'&&op==='read')data=accepted?[{id:'accepted-post'}]:[];
+  else if(table==='financial_statement_entries'&&op==='read')data=previous;
   else if(table==='financial_statement_entries'&&op==='upsert'){stored.push(...rows);data=rows;}
   return Promise.resolve({data,error:null}).then(resolve,reject);
  }};return q;}};
@@ -65,7 +107,7 @@ async function simulatedImporter(state, {accepted=false}={}) {
   assert.equal(options.method,'GET','existing compatible report must never cause a POST');
   if(String(url).endsWith('/config'))return new Response(JSON.stringify({include_withdraw:true,separator:','}));
   if(String(url).endsWith('/list'))return new Response(JSON.stringify(state==='invisible'?[]:[report]));
-  if(String(url).endsWith('/ed.csv'))return new Response('SOURCE_ID,TRANSACTION_TYPE,SETTLEMENT_DATE,REAL_AMOUNT\n1,SETTLEMENT,2026-10-31T23:59:59-03:00,10\n2,SETTLEMENT,2026-11-01T00:00:00-03:00,20');
+  if(String(url).endsWith('/ed.csv'))return new Response(csv??'SOURCE_ID,TRANSACTION_TYPE,SETTLEMENT_DATE,REAL_AMOUNT\n1,SETTLEMENT,2026-10-31T23:59:59-03:00,10\n2,SETTLEMENT,2026-11-01T00:00:00-03:00,20');
   throw new Error('Unexpected simulated API path');
  };
  const source=readFileSync('scripts/import-financial-refresh.mjs','utf8').replace(/^import .*;\r?\n/gm,'');
@@ -85,6 +127,26 @@ test('actual importer downloads processed report once and excludes the original 
  assert.equal(result.summary.accounts[0].sources[0].selectedReport.id,'104665552');
  assert.equal(result.stored.length,1);assert.equal(result.stored[0].original_payload.SOURCE_ID,'1');
  assert.deepEqual(result.summary.window,october);
+});
+test('actual importer preserves previous precision, selects only the current snapshot and replays without writes',async()=>{
+ const previous=[{id:'old',source:'mp_settlement_report',original_payload:{SOURCE_ID:'1',TRANSACTION_TYPE:'SETTLEMENT',SETTLEMENT_DATE:'2026-10-31T23:59:59-03:00',REAL_AMOUNT:'10'},original_line:'old'}];
+ const csv='SOURCE_ID,TRANSACTION_TYPE,SETTLEMENT_DATE_SHORT,REAL_AMOUNT\n1,SETTLEMENT,2026-10-31,10\n1,SETTLEMENT,2026-10-31,10\n2,SETTLEMENT,2026-11-01,20';
+ const frozen=JSON.stringify(previous);
+ const first=await simulatedImporter('processed',{previous,csv});
+ const result=first.summary.accounts[0].sources[0];
+ assert.equal(result.status,'complete');
+ assert.equal(first.stored.length,2);
+ assert.equal(result.selectedEntryIds.length,2);
+ assert.ok(!result.selectedEntryIds.includes('old'));
+ assert.equal(result.excluded,1);
+ assert.equal(JSON.stringify(previous),frozen);
+ assert.ok(first.stored.every(r=>r.occurred_at==='2026-10-31T03:00:00.000Z'&&r.date_basis.includes('NOT an observed timestamp')));
+ const replay=await simulatedImporter('processed',{previous:[...previous,...first.stored],csv});
+ assert.equal(replay.stored.length,0);
+ assert.equal(replay.summary.accounts[0].sources[0].replayed,2);
+ assert.deepEqual(new Set(replay.summary.accounts[0].sources[0].selectedEntryIds),new Set(result.selectedEntryIds));
+ assert.deepEqual(first.calls.map(c=>c.method),['GET','GET','GET']);
+ assert.deepEqual(replay.calls.map(c=>c.method),['GET','GET','GET']);
 });
 test('accepted task absent from list is awaited without a replacement POST',async()=>{
  const result=await simulatedImporter('invisible',{accepted:true});

@@ -26,15 +26,42 @@ export function reportMatches(report,window){
 }
 export function planRefresh(rows,previous,window){
   const used=new Set(),occurrences=new Map();
-  const dayKey=(p)=>p.SETTLEMENT_DATE_SHORT||String(p.SETTLEMENT_DATE||'').slice(0,10);
-  const identity=(p,m)=>{if(!p.SOURCE_ID||!p.TRANSACTION_TYPE)throw new Error('Missing statement identity');return p.SOURCE_ID+':'+p.TRANSACTION_TYPE+':'+(m.precision==='day'?'date:'+dayKey(p):new Date(m.date).toISOString());};
+  const identity=(p,m)=>{if(!p.SOURCE_ID||!p.TRANSACTION_TYPE)throw new Error('Missing statement identity');return p.SOURCE_ID+':'+p.TRANSACTION_TYPE+':'+(m.precision==='day'?'date:'+p.SETTLEMENT_DATE_SHORT:new Date(m.date).toISOString());};
   const prepared=rows.map(r=>({...r,m:movement(r.payload)})).filter(r=>inPeriod(r.m.date,window)&&(r.m.precision!=='day'||Date.parse(r.m.date)+86400000<=Date.parse(window.end))).map(r=>({...r,base:identity(r.payload,r.m),hash:statementPayloadKey(r.payload)}));
+  // A report is an immutable snapshot, not an append-only cash ledger.
+  // A calendar-day observation cannot replace/reuse a timestamp observation
+  // (even if their storage anchors happen to coincide). Keep both versions as
+  // evidence; selectedEntryIds contains only the rows of the selected report.
+  // Never infer a time, or collapse same-day occurrences of the same source/type.
+  const priorByIdentity=new Map();
+  for(const entry of previous){
+    const payload=entry.original_payload;
+    let base;
+    try{base=identity(payload,movement(payload));}catch{
+      // Uninterpretable legacy evidence is preserved, but cannot prove replay.
+      continue;
+    }
+    const group=priorByIdentity.get(base)||[];
+    group.push({entry,hash:statementPayloadKey(payload)});
+    priorByIdentity.set(base,group);
+  }
   prepared.sort((a,b)=>a.base.localeCompare(b.base)||a.hash.localeCompare(b.hash));
   return prepared.map(r=>{
-    const p=r.payload, sameEvent=previous.filter(e=>e.original_payload?.SOURCE_ID===p.SOURCE_ID&&e.original_payload?.TRANSACTION_TYPE===p.TRANSACTION_TYPE&&dayKey(e.original_payload)===dayKey(p));
-    if(sameEvent.some(e=>Boolean(e.original_payload.SETTLEMENT_DATE_SHORT&&!e.original_payload.SETTLEMENT_DATE)!==(r.m.precision==='day')))throw new Error('Mixed date precision for existing statement event; manual snapshot review required');
+    const p=r.payload, candidates=priorByIdentity.get(r.base)||[];
     const n=(occurrences.get(r.base)||0)+1;occurrences.set(r.base,n);
-    const reuse=previous.find(e=>!used.has(e.id)&&e.original_line===r.raw)||previous.find(e=>!used.has(e.id)&&statementPayloadKey(e.original_payload)===r.hash);
+    // Prefer the normalized payload; keep legacy raw-line replay for equivalent
+    // same-precision evidence (historical CSV JSON parsing). Raw text alone is
+    // not sufficient across different event identities or date precisions.
+    const legacyRawMatch=({entry})=>{
+      if(used.has(entry.id)||typeof r.raw!=='string'||entry.original_line!==r.raw)return false;
+      const old=entry.original_payload;
+      const keys=new Set([...Object.keys(old),...Object.keys(p)]);
+      // The only known legacy raw-line projection defect was in JSON quoting.
+      // Never reuse an observation with different amounts or a changed schema.
+      return [...keys].every(key=>Object.hasOwn(old,key)&&Object.hasOwn(p,key)&&
+        (key==='METADATA'||key==='OPERATION_TAGS'||old[key]===p[key]));
+    };
+    const reuse=(candidates.find(({entry,hash})=>!used.has(entry.id)&&hash===r.hash)||candidates.find(legacyRawMatch))?.entry;
     if(reuse)used.add(reuse.id);
     return {payload:p,raw:r.raw,date:r.m.date,dateBasis:r.m.dateBasis,externalId:r.base+':'+n,reuseId:reuse?.id||null};
   });

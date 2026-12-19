@@ -1,23 +1,10 @@
 {
   "schemaVersion": 1,
-  "base": "1f7de12b11a91a80370dbef88d378bf6e38feb8d",
+  "base": "515c0717411899ed2f33b92852a20e966423c954",
   "files": [
     ".smart-deploy-plan.json",
-    "AGENTS.md",
-    "docs/smart-deploy-v2.md",
-    "package.json",
-    "scripts/smart-candidate-plan.mjs",
-    "scripts/smart-candidate.mjs",
-    "scripts/smart-central-controller.mjs",
-    "scripts/smart-central-git-store.mjs",
-    "scripts/smart-central-release.mjs",
-    "scripts/smart-change-classifier.mjs",
-    "scripts/smart-check.mjs",
-    "scripts/smart-commit.mjs",
-    "tests/smart-central-release.test.mjs",
-    "tests/smart-change-classifier.test.mjs",
-    "tests/smart-commit.test.mjs",
-    "tests/smart-vercel-ignore.test.mjs"
+    "scripts/financial-refresh-core.mjs",
+    "tests/financial-refresh-core.test.mjs"
   ],
   "dependenciesChanged": false
 }

@@ -79,3 +79,40 @@ export function failureKind(error){
   if(status===429||status>=500||error?.name==='TimeoutError'||error?.name==='TypeError')return 'retryable';
   return 'definitive';
 }
+
+// Same rule for ALL ML accounts. SETTLEMENT is a broad operation code, not
+// proof of a sale. Account yield and withholding are separate paired lines;
+// only commercial references are eligible for sale reconciliation.
+export function classifySettlementReconciliation(plan) {
+  const groups=new Map(), commercial=new Set(), unresolved=new Set();
+  const cents=v=>{const m=String(v??'').match(/^(-?)(\d+)(?:\.(\d{1,2})0*)?$/);if(!m)return null;const n=Number(m[2])*100+Number((m[3]||'').padEnd(2,'0'));return Number.isSafeInteger(n)?(m[1]?-n:n):null;};
+  const commercialFields=['ORDER_ID','PACK_ID','SHIPPING_ID','EXTERNAL_REFERENCE','PRODUCT_SKU','SALE_DETAIL','PAYMENT_METHOD_TYPE','PURCHASE_ID','TRANSACTION_INTENT_ID','BUSINESS_UNIT'];
+  for(const r of plan){
+    const p=r.payload;
+    if(p.TRANSACTION_TYPE!=='SETTLEMENT') continue;
+    if(commercialFields.some(key=>String(p[key]??'').trim())){
+      if(['ORDER_ID','PACK_ID','SHIPPING_ID'].some(key=>String(p[key]??'').trim()))commercial.add(p.SOURCE_ID);
+      else unresolved.add(p.SOURCE_ID);
+      continue;
+    }
+    // The extended report must actually expose the commercial reference
+    // columns; missing columns are not proof that the transaction is yield.
+    if(!['ORDER_ID','PACK_ID','SHIPPING_ID','EXTERNAL_REFERENCE','PAYMENT_METHOD_TYPE'].every(key=>Object.hasOwn(p,key))||(!Object.hasOwn(p,'SALE_DETAIL')&&!Object.hasOwn(p,'DESCRIPTION'))){unresolved.add(p.SOURCE_ID);continue;}
+    const date=p.SETTLEMENT_DATE_SHORT||new Date(Date.parse(r.date)-3*3600000).toISOString().slice(0,10);
+    const key=JSON.stringify([p.SOURCE_ID,date]);
+    const group=groups.get(key)||[];group.push({p,date,amount:cents(p.REAL_AMOUNT||p.SETTLEMENT_NET_AMOUNT)});groups.set(key,group);
+  }
+  const yieldPairs=[];
+  for(const group of groups.values()){
+    const credit=group.find(x=>x.amount>0),debit=group.find(x=>x.amount<0);
+    if(group.length!==2||!credit||!debit||commercial.has(credit.p.SOURCE_ID)
+      ||!/^\d{13}$/.test(credit.p.SOURCE_ID)||![0.225,0.20,0.175,0.15].some(rate=>Math.abs(-debit.amount-Math.round(credit.amount*rate))<=1)){
+      for(const x of group)unresolved.add(x.p.SOURCE_ID);continue;
+    }
+    yieldPairs.push({sourceId:credit.p.SOURCE_ID,date:credit.date,creditCents:credit.amount,withholdingCents:-debit.amount,netCents:credit.amount+debit.amount});
+  }
+  return {version:1,commercialSourceIds:[...commercial].sort(),unclassifiedSourceIds:[...unresolved].sort(),
+    income:{type:'account_yield',saleReconciliation:false,occurrences:yieldPairs.length,
+      creditCents:yieldPairs.reduce((s,x)=>s+x.creditCents,0),withholdingCents:yieldPairs.reduce((s,x)=>s+x.withholdingCents,0),
+      netCents:yieldPairs.reduce((s,x)=>s+x.netCents,0),pairs:yieldPairs}};
+}

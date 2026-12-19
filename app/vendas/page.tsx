@@ -58,13 +58,22 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     return hasSalePaymentContext(sale, shipping.logistic?.type ?? shipping.logistic_type);
   }).map(sale => sale.id);
   const payments = await loadSalePaymentBatches(financeIds, (ids, from, to) => db.from("marketplace_payment_finance")
-      .select("sale_id,account_id,order_id_official,payment_id,currency,status,approved_at,effective_release_at,transaction_amount,transaction_amount_refunded,net_received_amount,shipping_amount,charges:current_snapshot->charges")
+      .select("sale_id,account_id,order_id_official,payment_id,currency,status,approved_at,effective_release_at,transaction_amount,transaction_amount_refunded,net_received_amount,shipping_amount,charges:current_snapshot->charges,shipment_cost_proof:current_snapshot->shipment_cost_proof")
       .in("sale_id", ids).order("account_id").order("payment_id").range(from, to));
   const paymentsBySale = new Map<string, LinkedPaymentFinance[]>();
   for (const payment of payments) {
     const linked = paymentsBySale.get(payment.sale_id);
     if (linked) linked.push(payment);
     else paymentsBySale.set(payment.sale_id, [payment]);
+  }
+  const shipmentMembers = new Map<string, Array<{sale: Sale; payments: LinkedPaymentFinance[]}>>();
+  for (const sale of salesRows) {
+    const accountId = sale.raw_data?.marketplace_account_id;
+    if (sale.marketplace !== "mercado_livre" || !accountId || !sale.shipment_id) continue;
+    const key = `${accountId}:${sale.shipment_id}`;
+    const group = shipmentMembers.get(key) ?? [];
+    group.push({sale,payments:paymentsBySale.get(sale.id) ?? []});
+    shipmentMembers.set(key,group);
   }
   const productTitles = new Map((products || []).map((product) => [normalizeSku(product.sku), String(product.title || "")]));
   const shippingTodaySales = ((sales || []) as unknown as Sale[])
@@ -92,7 +101,7 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     const sourceTitles = extractSourceTitles(raw);
     const sourceVariations = extractSourceVariations(raw);
     const shipping = extractSaleShipping(raw);
-    const paymentFinance = linkedSalePaymentFinance(sale, shipping.logistic?.type ?? shipping.logistic_type, paymentsBySale.get(sale.id) ?? []);
+    const paymentFinance = linkedSalePaymentFinance(sale, shipping.logistic?.type ?? shipping.logistic_type, paymentsBySale.get(sale.id) ?? [], shipmentMembers.get(`${raw.marketplace_account_id}:${sale.shipment_id}`));
     const net = paymentFinance?.net ?? (confirmedFinancial ? Number(confirmedFinancial.commercial_net) : null);
     const shippingHistory = extractShippingHistory(raw);
     const deferred = deferredShipping(sale);
@@ -156,13 +165,18 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
         { label: "Descontos", value: money(sale.valor_descontos) },
         { label: "Faturamento (produtos + frete)", value: money(Number(sale.valor_produtos) + Number(sale.valor_frete)) },
         ...(paymentFinance ? [
-          { label: "Líquido dos pagamentos", value: money(paymentFinance.net) },
+          { label: paymentFinance.complementaryShippingCost ? "Líquido comercial ajustado" : "Líquido dos pagamentos", value: money(paymentFinance.net) },
+          ...(paymentFinance.complementaryShippingCost ? [
+            { label: "Ajuste líquido do frete (API de envios)", value: negativeMoney(paymentFinance.complementaryShippingCost) },
+            ...(paymentFinance.includedBuyerFreight ? [{ label: "Frete do comprador já incorporado ao líquido do envio", value: money(paymentFinance.includedBuyerFreight) }] : []),
+            ...(paymentFinance.separateShippingCredit ? [{ label: "Crédito de frete separado no extrato do envio", value: money(paymentFinance.separateShippingCredit) }] : [])
+          ] : []),
           ...(paymentFinance.products === null ? [] : [{ label: "Produtos nos pagamentos", value: money(paymentFinance.products) }]),
           ...(paymentFinance.freight === null ? [] : [{ label: "Frete do comprador nos pagamentos", value: money(paymentFinance.freight) }]),
           ...(paymentFinance.fees === null ? [] : [{ label: "Tarifas dos pagamentos", value: negativeMoney(paymentFinance.fees) }]),
-          ...(paymentFinance.logistics === null ? [] : [{ label: "Despesa logística nos pagamentos", value: negativeMoney(paymentFinance.logistics) }])
+          ...(paymentFinance.logistics === null ? [] : [{ label: paymentFinance.complementaryShippingCost ? "Despesa logística total" : "Despesa logística nos pagamentos", value: negativeMoney(paymentFinance.logistics) }])
         ] : [{ label: sale.marketplace === "mercado_livre" ? confirmedFinancial ? "Líquido comercial (cobranças MP)" : "Líquido comercial" : "Valor líquido", value: sale.marketplace === "mercado_livre" ? confirmedFinancial ? money(Number(confirmedFinancial.commercial_net)) : "Aguardando conciliação" : money(sale.valor_liquido) }]),
-        ...(sale.marketplace === "mercado_livre" ? [{ label: "Informação financeira", value: net !== null ? "Último líquido confirmado no processamento dos pagamentos. Consulte o extrato para conferir as movimentações." : "Aguardando conciliação. Sem líquido confirmado; eventual zero armazenado é apenas técnico." }] : []),
+        ...(sale.marketplace === "mercado_livre" ? [{ label: "Informação financeira", value: paymentFinance?.complementaryShippingCost ? (paymentFinance.shippingCostConfirmedByStatement ? "Ajuste comercial por envio corroborado pelo extrato. Pagamentos originais preservados; os créditos e débitos individuais permanecem no extrato." : "Custo de envio informado pela API; aguarda confirmação no extrato.") : net !== null ? "Último líquido confirmado no processamento dos pagamentos. Consulte o extrato para conferir as movimentações." : "Aguardando conciliação. Sem líquido confirmado; eventual zero armazenado é apenas técnico." }] : []),
         { label: "Última atualização", value: dateTime(sale.updated_at) }
       ],
       customer,

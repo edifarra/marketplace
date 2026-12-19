@@ -82,8 +82,8 @@ export function groupMercadoLivrePackageRows<T extends MercadoLivrePackageRow<un
     const details = base.details.filter(detail => ![
       "Pedido", "PACK_ID", "Pedidos (ORDER_IDs)", "Status dos pedidos", "Valor dos produtos", "Tarifas", "Frete", "Descontos",
       "Faturamento (produtos + frete)", "L\u00edquido comercial (cobran\u00e7as MP)", "L\u00edquido comercial", "Valor l\u00edquido",
-      "Líquido dos pagamentos", "Produtos nos pagamentos", "Frete do comprador nos pagamentos",
-      "Tarifas dos pagamentos", "Despesa logística nos pagamentos", "Informação financeira"
+      "Líquido dos pagamentos", "Líquido comercial ajustado", "Ajuste líquido do frete (API de envios)", "Frete do comprador já incorporado ao líquido do envio", "Crédito de frete separado no extrato do envio", "Produtos nos pagamentos", "Frete do comprador nos pagamentos",
+      "Tarifas dos pagamentos", "Despesa logística nos pagamentos", "Despesa logística total", "Informação financeira"
     ].includes(detail.label));
     details.unshift(
       { label: "PACK_ID", value: base.packId! },
@@ -94,7 +94,7 @@ export function groupMercadoLivrePackageRows<T extends MercadoLivrePackageRow<un
       { label: "Frete", value: formatMoney(totals.shipping) },
       { label: "Descontos", value: formatMoney(totals.discounts) },
       { label: "Faturamento (produtos + frete)", value: formatMoney(totals.products + totals.shipping) },
-      { label: "Líquido dos pagamentos", value: group.every(row => row.financeConfirmed)
+      { label: group.some(row => row.details.some(detail => detail.label==="Líquido comercial ajustado")) ? "Líquido comercial ajustado" : "Líquido dos pagamentos", value: group.every(row => row.financeConfirmed)
         ? formatMoney(totals.net)
         : `Aguardando concilia\u00e7\u00e3o (${group.filter(row => row.financeConfirmed).length} de ${group.length} pedidos confirmados)` }
     );

@@ -152,3 +152,22 @@ test('accepted task absent from list is awaited without a replacement POST',asyn
  const result=await simulatedImporter('invisible',{accepted:true});
  assert.equal(result.summary.accounts[0].sources[0].failureKind,'waiting');assert.equal(result.calls.length,2);
 });
+
+test('same settlement rule classifies remuneration plus withholding apart from sales for all Mercado Livre accounts',async()=>{
+  const {classifySettlementReconciliation}=await import('../scripts/financial-refresh-core.mjs');
+  const common={SOURCE_ID:'1754904750980',TRANSACTION_TYPE:'SETTLEMENT',SETTLEMENT_DATE_SHORT:'2026-12-18',ORDER_ID:'',PACK_ID:'',SHIPPING_ID:'',EXTERNAL_REFERENCE:'',PAYMENT_METHOD_TYPE:'',SALE_DETAIL:''};
+  const row=payload=>({payload,date:'2026-12-18T03:00:00.000Z'});
+  for(const account of ['ML-ED','ML-GI','ML-MEI']){
+    const plan=[row({...common,REAL_AMOUNT:'1.19'}),row({...common,REAL_AMOUNT:'-0.27'}),row({...common,SOURCE_ID:'195573234790',ORDER_ID:'2000020254714154',SHIPPING_ID:'48851319101',REAL_AMOUNT:'-8.99'})];
+    if(account==="ML-GI")for(const r of plan){delete r.payload.SALE_DETAIL;r.payload.DESCRIPTION="";}
+    const result=classifySettlementReconciliation(plan);
+    assert.equal(result.income.occurrences,1,account);
+    assert.equal(result.income.creditCents,119);assert.equal(result.income.withholdingCents,27);assert.equal(result.income.netCents,92);
+    assert.equal(result.income.saleReconciliation,false);assert.deepEqual(result.commercialSourceIds,['195573234790']);
+    assert.deepEqual(result.unclassifiedSourceIds,[]);
+  }
+  const partial=classifySettlementReconciliation([row({...common,REAL_AMOUNT:'1.19'})]);
+  assert.equal(partial.income.occurrences,0);assert.deepEqual(partial.commercialSourceIds,[]);assert.deepEqual(partial.unclassifiedSourceIds,[common.SOURCE_ID]);
+  const missingSchema=classifySettlementReconciliation([row({SOURCE_ID:common.SOURCE_ID,TRANSACTION_TYPE:'SETTLEMENT',REAL_AMOUNT:'1.19'})]);
+  assert.deepEqual(missingSchema.commercialSourceIds,[]);assert.equal(missingSchema.income.occurrences,0);
+});

@@ -1,10 +1,20 @@
 {
   "schemaVersion": 1,
-  "base": "515c0717411899ed2f33b92852a20e966423c954",
+  "base": "ced3cede46cb06a1989ba62ed8852d4e6afa3fe5",
   "files": [
     ".smart-deploy-plan.json",
+    "app/vendas/page.tsx",
+    "docs/mercado-livre-shipping-cost-reconciliation.md",
+    "lib/mercado-livre-packages.ts",
+    "lib/mercado-livre-payment-webhook.ts",
+    "lib/mercado-livre-shipping-cost-capture.ts",
+    "lib/mercado-livre-shipping-cost.ts",
+    "lib/sales-data.ts",
     "scripts/financial-refresh-core.mjs",
-    "tests/financial-refresh-core.test.mjs"
+    "scripts/import-financial-refresh.mjs",
+    "scripts/validate-mercado-livre-shipping-cost.ts",
+    "tests/financial-refresh-core.test.mjs",
+    "tests/mercado-livre-shipping-cost.test.ts"
   ],
   "dependenciesChanged": false
 }

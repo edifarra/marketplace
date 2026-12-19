@@ -1,4 +1,5 @@
 import { financialCents } from './mercado-livre-sale-finance';
+import { missingCollectorShipping, includedBuyerFreight, sameIds, validateShipmentProof, shipmentLogistics, parseShipmentProof } from './mercado-livre-shipping-cost';
 
 type Row = Record<string, any>;
 
@@ -33,6 +34,7 @@ export type LinkedPaymentFinance = {
   net_received_amount: unknown;
   shipping_amount: unknown;
   charges: unknown;
+  shipment_cost_proof?: unknown;
 };
 
 export function hasSalePaymentContext(sale: Row, logisticsType: unknown) {
@@ -60,7 +62,8 @@ export async function loadSalePaymentBatches(
 
 // Operational sale totals come from the linked current payment observations.
 // Charges describe the official net and are never deducted from it again.
-export function linkedSalePaymentFinance(sale: Row, logisticsType: unknown, payments: LinkedPaymentFinance[]) {
+export function linkedSalePaymentFinance(sale: Row, logisticsType: unknown, payments: LinkedPaymentFinance[],
+  shipmentGroup?: Array<{ sale: Row; payments: LinkedPaymentFinance[] }>) {
   if (!hasSalePaymentContext(sale, logisticsType)) return null;
   const order = sale.raw_data?.payload?.order;
 
@@ -115,11 +118,31 @@ export function linkedSalePaymentFinance(sale: Row, logisticsType: unknown, paym
     }
   }
   if (!approved || !Number.isSafeInteger(net)) return null;
+  // Use a separate shipment-cost observation once, only on the attributed
+  // order. All payment snapshots must agree. A later official charge wins.
+  const proof = parseShipmentProof(payments[0]?.shipment_cost_proof);
+  let complementaryCost = 0;
+  if (logisticsType === "xd_drop_off" && proof && proof.costCents > 0
+    && payments.every(p=>JSON.stringify(p.shipment_cost_proof)===JSON.stringify(proof))
+    && validateShipmentProof(proof, sale, payments)) {
+    const group = shipmentGroup ?? [{sale,payments}];
+    if (sameIds(proof.shipmentOrderIds,group.map(g=>g.sale.order_id))
+      && includedBuyerFreight(group.flatMap(g=>g.payments))===proof.includedBuyerFreightCents
+      && group.every(g=>String(g.sale.shipment_id)===proof.shipmentId
+        && g.sale.raw_data?.marketplace_account_id===proof.accountId
+        && shipmentLogistics(g.sale)==="xd_drop_off"
+        && missingCollectorShipping(g.payments)
+        && Boolean(linkedSalePaymentFinance(g.sale,"xd_drop_off",g.payments.map(p=>({...p,shipment_cost_proof:null}))))
+        && (g.sale.id===sale.id || !g.payments.some(p=>(parseShipmentProof(p.shipment_cost_proof)?.costCents ?? 0)>0)))) {
+      complementaryCost = proof.costCents;
+    }
+  }
   return {
-    net: net / 100,
+    net: (net - complementaryCost) / 100,
     products: hasProducts ? products / 100 : null,
     freight: hasFreight ? freight / 100 : null,
     fees: hasCharges ? fees / 100 : null,
-    logistics: hasCharges ? logistics / 100 : null
+    logistics: hasCharges ? (logistics + (complementaryCost ? proof!.sellerCostCents : 0)) / 100 : null,
+    ...(complementaryCost ? { complementaryShippingCost: complementaryCost / 100, sellerShippingCost: proof!.sellerCostCents / 100, includedBuyerFreight: proof!.includedBuyerFreightCents / 100, separateShippingCredit: proof!.separateCredits.reduce((sum,c)=>sum+c.cents,0)/100, shippingCostConfirmedByStatement: Boolean(proof?.statement) } : {})
   };
 }

@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { inPeriod, sha, parseLossless, decimal, amounts, latestProcessedReport, statementPayloadKey } from './financial-import-core.mjs';
-import { refreshPeriod,refreshRows,reportMatches,planRefresh,reportState,failureKind } from './financial-refresh-core.mjs';
+import { refreshPeriod,refreshRows,reportMatches,planRefresh,reportState,failureKind,classifySettlementReconciliation } from './financial-refresh-core.mjs';
 nextEnv.loadEnvConfig(process.cwd(), false, { info() {}, error() {} });
 const args = process.argv.slice(2);
 if (args.some(a => !['--write','--generate-reports','--dry-run','--replay-check'].includes(a) && !a.startsWith('--start=') && !a.startsWith('--end=') && !a.startsWith('--report=') && !a.startsWith('--accounts=') && !a.startsWith('--run-id=') && !a.startsWith('--sources='))) throw new Error('Unknown argument');
@@ -139,6 +139,7 @@ async function mercadoPago(a, out) {
       }
       const rows=refreshRows(text,configuration.separator || ',');
       const plan=planRefresh(rows,previous,window);result.excluded+=rows.length-plan.length;
+      result.reconciliation=classifySettlementReconciliation(plan);
       if(rows.some(r=>r.payload.SETTLEMENT_DATE_SHORT&&!r.payload.SETTLEMENT_DATE) && (Date.parse(window.end)-3*3600000)%86400000!==0) result.coverageWarning='Day-only statement cannot prove an intraday cutoff';
       if(plan.some(r=>r.dateBasis.includes('SHORT'))) result.limitations.push('Date-only labels: storage midnight is not an observed timestamp; intraday cutoff cannot be established from this CSV. Coverage is as of report creation.');
       for (const { payload, raw, externalId, reuseId, date, dateBasis } of plan) {

@@ -4,6 +4,7 @@ import {
   MarketplaceAccountConfig
 } from "./mercado-livre";
 import { captureSaleFinance } from "./mercado-livre-sale-finance";
+import { captureMissingShipmentCost } from "./mercado-livre-shipping-cost-capture";
 import { extractMercadoLivreSaleIdentifiers } from "./mercado-livre-sale-identifiers";
 import { supabaseAdmin } from "./supabase-admin";
 
@@ -21,13 +22,15 @@ type PaymentProcessorDependencies = {
   capture: typeof captureSaleFinance;
   database: typeof supabaseAdmin;
   readPayment: (id: string, token: string) => Promise<Row>;
+  captureShipmentCost: typeof captureMissingShipmentCost;
 };
 const defaultDependencies: PaymentProcessorDependencies = {
   getToken: getValidMercadoLivreAccessToken,
   getOrder: getMercadoLivreOrder,
   capture: captureSaleFinance,
   database: supabaseAdmin,
-  readPayment
+  readPayment,
+  captureShipmentCost: captureMissingShipmentCost
 };
 
 export async function processMercadoLivrePaymentNotification(
@@ -100,6 +103,21 @@ export async function processMercadoLivrePaymentNotification(
   const missingPaymentIds = (finance.order_payment_ids || []).filter((id: string) => !capturedPaymentIds.has(String(id)));
   if (reconciliation?.requireCompleteCapture && (finance.errors.length > 0 || missingPaymentIds.length > 0)) {
     throw contextError(`Captura financeira incompleta; nenhum registro foi vinculado (${finance.errors.length} pagamento(s) indisponivel(is)).`, orderId);
+  }
+  // Cost enrichment is optional and never prevents persistence of the official
+  // payment observations. Incomplete or contradictory evidence is not a charge.
+  let shipmentCostProof: Awaited<ReturnType<typeof captureMissingShipmentCost>> = null;
+  let shipmentCostStatus = "not_confirmed";
+  try {
+    shipmentCostProof = await deps.captureShipmentCost(db, account, order, finance, token);
+    if (shipmentCostProof) {
+      shipmentCostStatus = "observed";
+      finance.payments = finance.payments.map((payment: Row) => ({
+        ...payment, shipment_cost_proof: shipmentCostProof
+      }));
+    }
+  } catch {
+    shipmentCostStatus = "cost_lookup_unavailable";
   }
   const officialIdentifiers = extractMercadoLivreSaleIdentifiers(order);
   for (const payment of finance.payments as Row[]) {
@@ -182,6 +200,7 @@ export async function processMercadoLivrePaymentNotification(
     paymentCount: Number(persisted.data.payment_count || 0),
     saleLinkStatus: persisted.data.sale_id ? "linked" : "pending",
     financeState: finance.state,
+    shipmentCostStatus,
     persisted: true
   };
 }

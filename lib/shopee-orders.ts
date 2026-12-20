@@ -2,6 +2,7 @@ import { registerMarketplaceSale } from "./inventory";
 import { createShopeeClient, getShopeeOAuthConfig } from "./shopee-oauth";
 import { getValidShopeeAccessToken, ShopeeAccountConfig } from "./shopee";
 import { supabaseAdmin } from "./supabase-admin";
+import { itemTotalCents, captureShopeeOrderFinance, shouldFetchShopeePreview, makeShopeePreview, type ShopeePreview } from "./shopee-finance.mjs";
 
 const orderProcessingQueues = new Map<string, Promise<unknown>>();
 
@@ -40,13 +41,18 @@ export async function processShopeeOrder(
   const order = suppliedOrder && hasOrderItems(suppliedOrder)
     ? suppliedOrder
     : extractFirstOrder(await client.getOrderDetails(accessToken, shopId, [orderSn]));
-  if (!order || !String(order.order_sn || order.ordersn || orderSn)) {
+  if (!order || String(order.order_sn || order.ordersn || "") !== orderSn) {
     throw new Error(`Pedido Shopee ${orderSn} nao encontrado.`);
   }
 
   const status = String(order.order_status || order.status || "unknown");
   const updateTime = String(order.update_time || notification.update_time || notification.timestamp || "");
-  if (await isOlderThanSavedOrder(orderSn, updateTime)) {
+  const savedRaw = await getSavedShopeeRaw(orderSn);
+  if (savedRaw.marketplace_account_id && savedRaw.marketplace_account_id !== account.id) {
+    throw new Error("Pedido Shopee pertence a outra conta.");
+  }
+  const savedTime = normalizeTimestamp(savedRaw.payload?.order?.update_time);
+  if (savedTime && savedTime > normalizeTimestamp(updateTime) && normalizeTimestamp(updateTime)) {
     return { stale: true, orderSn, status, updateTime };
   }
   const items = order.item_list || order.items || [];
@@ -56,7 +62,20 @@ export async function processShopeeOrder(
     || packageList[0]?.package_number
     || ""
   );
-  const previousHistory = await getSavedShopeeHistory(orderSn);
+  const previousHistory = Array.isArray(savedRaw.payload?.shopeeHistory) ? savedRaw.payload.shopeeHistory : [];
+  const finance = captureShopeeOrderFinance(account.id, orderSn, order, savedRaw.shopee_finance);
+  let shopeePreview: ShopeePreview | null = null;
+  // The initial paid-order capture needs one financial GET, not one per status.
+  if (shouldFetchShopeePreview(finance)) {
+    const attemptedAt = new Date().toISOString();
+    try {
+      const result = await client.getEscrowDetail(accessToken, shopId, orderSn);
+      shopeePreview = makeShopeePreview(finance, result.response, attemptedAt);
+    } catch {
+      // A financial endpoint outage must not block order/inventory processing.
+      shopeePreview = makeShopeePreview(finance, null, attemptedAt);
+    }
+  }
   const trackingInfo = await fetchShopeeTrackingInfo(client, accessToken, shopId, orderSn, shipmentId);
   const shopeeHistory = mergeShopeeHistory(previousHistory, trackingInfo, {
     orderStatus: status,
@@ -83,26 +102,27 @@ export async function processShopeeOrder(
       sku: String(item.model_sku || item.item_sku || item.sku || ""),
       title: String(item.item_name || item.model_name || ""),
       quantity: Number(item.model_quantity_purchased || item.quantity_purchased || item.quantity || 1),
-      unitPrice: Number(item.model_discounted_price || item.discounted_price || item.model_original_price || 0),
+      unitPrice: Number(item.model_discounted_price ?? item.discounted_price ?? item.model_original_price ?? 0),
       listingId: String(item.item_id || order.item_id || ""),
       variationId: String(item.model_id || "")
     })),
-    value: order.total_amount == null ? null : Number(order.total_amount),
-    shipping: Number(order.actual_shipping_fee_confirmed ?? order.actual_shipping_fee ?? 0),
+    // Buyer total is not product revenue; confirmed is a boolean, not a shipping amount.
+    value: itemTotalCents(order) === null ? null : itemTotalCents(order)! / 100,
     shipmentId,
     marketplaceAccountId: account.id,
     marketplaceNickname: account.name,
     soldAt: shopeeDate(order.create_time || order.create_time_timestamp),
+    paidAt: shopeeDate(order.pay_time),
+    shopeePreview,
     rawPayload: { notification, order, shopeeHistory, trackingInfo }
   });
 }
 
-async function getSavedShopeeHistory(orderSn: string) {
+async function getSavedShopeeRaw(orderSn: string) {
   const { data, error } = await supabaseAdmin().from("venda").select("raw_data")
     .eq("marketplace", "shopee").eq("order_id", orderSn).maybeSingle();
   if (error) throw new Error(error.message);
-  const raw = (data?.raw_data || {}) as Record<string, any>;
-  return Array.isArray(raw.payload?.shopeeHistory) ? raw.payload.shopeeHistory : [];
+  return (data?.raw_data || {}) as Record<string, any>;
 }
 
 async function fetchShopeeTrackingInfo(
@@ -151,21 +171,6 @@ function mergeShopeeHistory(
   return [...unique.values()].sort((left, right) =>
     new Date(String(left.date)).getTime() - new Date(String(right.date)).getTime()
   );
-}
-
-async function isOlderThanSavedOrder(orderSn: string, incomingUpdateTime: string) {
-  const incoming = normalizeTimestamp(incomingUpdateTime);
-  if (!incoming) return false;
-  const { data, error } = await supabaseAdmin()
-    .from("venda")
-    .select("raw_data")
-    .eq("marketplace", "shopee")
-    .eq("order_id", orderSn)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  const raw = (data?.raw_data || {}) as Record<string, any>;
-  const saved = normalizeTimestamp(raw.payload?.order?.update_time);
-  return Boolean(saved && saved > incoming);
 }
 
 function normalizeTimestamp(value: unknown) {

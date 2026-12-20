@@ -8,6 +8,7 @@ import { notifyNewSale } from "./telegram-notifications";
 import { drainOutgoingActivities, enqueueOutgoingActivity } from "./outgoing-activities";
 import { enqueueDirectListingUpdates } from "./direct-marketplace-publisher";
 import { shouldPreserveMercadoLivreStatus } from "./mercado-livre-status";
+import { captureShopeeOrderFinance, attachShopeePreview, planShopeeSaleWrite, type ShopeePreview } from "./shopee-finance.mjs";
 
 export type MarketplaceSaleInput = {
   activityId?: string;
@@ -33,6 +34,7 @@ export type MarketplaceSaleInput = {
   soldAt?: string;
   paidAt?: string | null;
   finance?: Record<string, any>;
+  shopeePreview?: ShopeePreview | null;
   saleIdentifiers?: Array<{ identifierType: string; identifierValue: string }>;
   rawPayload: unknown;
 };
@@ -88,12 +90,12 @@ export async function registerMarketplaceSale(input: MarketplaceSaleInput) {
 
     const status = String(input.status || "unknown");
     const previousSale = await supabase.from("venda")
-      .select("id,raw_data,updated_at,valor_liquido,status_original,status_id,status_venda(id,reserves_stock,final_status,deducts_physical_stock,releases_stock)")
+      .select("id,raw_data,updated_at,valor_produtos,valor_frete,valor_taxas,valor_descontos,valor_liquido,data_pagamento,data_liberacao,status_original,status_id,status_venda(id,reserves_stock,final_status,deducts_physical_stock,releases_stock)")
       .eq("marketplace", input.marketplace).eq("order_id", orderId).maybeSingle().throwOnError();
     const previousRawData = (previousSale.data?.raw_data as Record<string, unknown> | null) || {};
-    if (input.marketplace === "mercado_livre" && previousRawData.marketplace_account_id
+    if (["mercado_livre", "shopee"].includes(input.marketplace) && previousRawData.marketplace_account_id
         && previousRawData.marketplace_account_id !== input.marketplaceAccountId) {
-      throw new Error("Venda pertence a outra conta Mercado Livre.");
+      throw new Error("Venda pertence a outra conta do marketplace.");
     }
     const preserveStatus = input.marketplace === "mercado_livre"
       && shouldPreserveMercadoLivreStatus(previousSale.data?.status_original, status);
@@ -112,6 +114,11 @@ export async function registerMarketplaceSale(input: MarketplaceSaleInput) {
       raw_data: { payload: input.rawPayload }
     })?.toISOString();
 
+    const shopeeFinance = input.marketplace === "shopee"
+      ? attachShopeePreview(captureShopeeOrderFinance(String(input.marketplaceAccountId || ""), orderId,
+          (input.rawPayload as Record<string, any>)?.order, previousRawData.shopee_finance), input.shopeePreview)
+      : null;
+    const shopeePlan = shopeeFinance ? planShopeeSaleWrite(shopeeFinance, previousSale.data) : null;
     const saleValues = {
       marketplace: input.marketplace,
       order_id: orderId,
@@ -121,13 +128,17 @@ export async function registerMarketplaceSale(input: MarketplaceSaleInput) {
       valor_frete: number(input.shipping),
       valor_taxas: number(input.fees),
       valor_descontos: number(input.discounts),
-      valor_liquido: input.marketplace === "shopee" && input.value == null
-        ? previousSale.data?.valor_liquido ?? null
-        : number(input.value) + number(input.shipping) - number(input.fees) - number(input.discounts),
+      valor_liquido: number(input.value) + number(input.shipping) - number(input.fees) - number(input.discounts),
+      ...(shopeePlan ? shopeePlan.protectedLegacy && previousSale.data ? {
+        valor_produtos: previousSale.data.valor_produtos, valor_frete: previousSale.data.valor_frete,
+        valor_taxas: previousSale.data.valor_taxas, valor_descontos: previousSale.data.valor_descontos,
+        valor_liquido: previousSale.data.valor_liquido
+      } : shopeePlan.columns : {}),
       data_venda: input.soldAt || undefined,
       shipment_id: input.shipmentId || null,
       raw_data: {
         ...previousRawData,
+        ...(shopeeFinance ? { shopee_finance: shopeeFinance, ...(shopeePlan?.legacy ? { shopee_finance_legacy: shopeePlan.legacy } : {}) } : {}),
         ...(input.marketplace === "mercado_livre" && input.saleIdentifiers ? {
           sale_identifiers: { source: "mercado_livre.orders", identifiers: input.saleIdentifiers }
         } : {}),
@@ -142,7 +153,13 @@ export async function registerMarketplaceSale(input: MarketplaceSaleInput) {
     };
     const vendaResult = input.marketplace === "mercado_livre"
       ? await persistMercadoLivreSale(supabase, saleValues, previousSale.data)
-      : await supabase.from("venda").upsert(saleValues, { onConflict: "marketplace,order_id" }).select("id").single().throwOnError();
+      : shopeeFinance
+        ? previousSale.data
+          // A concurrent link/financial update must not be overwritten by an older webhook.
+          ? await supabase.from("venda").update(saleValues).eq("id", previousSale.data.id)
+              .eq("updated_at", previousSale.data.updated_at).select("id").single().throwOnError()
+          : await supabase.from("venda").insert(saleValues).select("id").single().throwOnError()
+        : await supabase.from("venda").upsert(saleValues, { onConflict: "marketplace,order_id" }).select("id").single().throwOnError();
     vendaId = String(vendaResult.data.id);
 
     const canonicalItemSkus = new Set<string>();

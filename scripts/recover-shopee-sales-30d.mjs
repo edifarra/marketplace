@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import nextEnv from "@next/env";
 import { createClient } from "@supabase/supabase-js";
+import { captureShopeeOrderFinance, planShopeeSaleWrite, shopeeFinanceProjection, shouldFetchShopeePreview, makeShopeePreview, attachShopeePreview } from "../lib/shopee-finance.mjs";
 
 const { loadEnvConfig } = nextEnv;
 loadEnvConfig(process.cwd());
@@ -46,16 +47,18 @@ for (const account of accounts || []) {
         accessToken, shopId, partnerKey,
         query: {
           order_sn_list: batch.map((order) => order.order_sn).join(","),
+          ...(process.env.SHOPEE_INVOICE_VALUES_ENABLED === "1" ? {request_order_status_pending:"true"} : {}),
           response_optional_fields: [
             "buyer_user_id", "buyer_username", "estimated_shipping_fee", "recipient_address",
-            "actual_shipping_fee", "item_list", "pay_time", "cancel_by", "cancel_reason",
-            "package_list", "shipping_carrier", "payment_method", "total_amount"
+            "actual_shipping_fee", "actual_shipping_fee_confirmed", "item_list", "pay_time", "cancel_by", "cancel_reason",
+            "package_list", "shipping_carrier", "payment_method", "total_amount",
+            ...(process.env.SHOPEE_INVOICE_VALUES_ENABLED === "1" ? ["invoice_values"] : [])
           ].join(",")
         }
       });
       for (const order of details.response?.order_list || []) {
         try {
-          const outcome = await saveOrder(account, shopId, order);
+          const outcome = await saveOrder(account, shopId, order, accessToken, partnerKey);
           summary[outcome]++;
         } catch (error) {
           summary.failed++;
@@ -141,49 +144,70 @@ async function signedRequest(path, options) {
   const response = await fetch(`${baseUrl}${path}?${params}`, {
     method: options.method || "GET",
     headers: { "content-type": "application/json" },
-    body: options.method === "POST" ? JSON.stringify(options.body || {}) : undefined
+    body: options.method === "POST" ? JSON.stringify(options.body || {}) : undefined,
+    signal: options.signal
   });
   const json = await response.json().catch(() => ({}));
   if (!response.ok || json.error) throw new Error(`Shopee ${path}: ${JSON.stringify(json)}`);
   return json;
 }
 
-async function saveOrder(account, shopId, order) {
+async function saveOrder(account, shopId, order, accessToken, partnerKey) {
   const orderSn = String(order.order_sn || "");
   const eventId = `recovery:shopee:${shopId}:${orderSn}`;
-  const { data: existingSale } = await db.from("venda").select("id").eq("marketplace", "shopee").eq("order_id", orderSn).maybeSingle();
+  const { data: existingSale, error: existingError } = await db.from("venda").select("id,raw_data,updated_at,valor_produtos,valor_frete,valor_taxas,valor_descontos,valor_liquido,data_pagamento,data_liberacao").eq("marketplace", "shopee").eq("order_id", orderSn).maybeSingle();
+  if (existingError) throw existingError;
+  if (existingSale && existingSale.raw_data?.marketplace_account_id !== account.id) throw new Error("Pedido pertence a outra conta");
+  const previous = existingSale?.raw_data || {};
+  const oldUpdate = Number(previous.payload?.order?.update_time || 0);
+  if (existingSale && oldUpdate > Number(order.update_time || 0)) throw new Error("Pedido de recuperacao anterior ao salvo");
   const { data: statusRow } = await db.from("status_venda").select("id").eq("marketplace", "shopee")
     .eq("external_status", String(order.order_status || "unknown")).maybeSingle();
   const items = Array.isArray(order.item_list) ? order.item_list : [];
-  const productValue = number(order.total_amount)
-    || items.reduce((total, item) => total + number(item.model_discounted_price || item.discounted_price) * number(item.model_quantity_purchased || 1), 0);
-  const shipping = number(order.actual_shipping_fee);
-  const rawPayload = { recovery: true, shop_id: shopId, order };
+  let finance = captureShopeeOrderFinance(account.id, orderSn, order, previous.shopee_finance);
+  if (shouldFetchShopeePreview(finance)) {
+    const attemptedAt=new Date().toISOString();
+    let preview;
+    try {
+      const escrow=await signedRequest("/api/v2/payment/get_escrow_detail",{accessToken,shopId,partnerKey,query:{order_sn:orderSn},signal:AbortSignal.timeout(15000)});
+      preview=makeShopeePreview(finance,escrow.response,attemptedAt);
+    }catch{preview=makeShopeePreview(finance,null,attemptedAt);}
+    finance=attachShopeePreview(finance,preview);
+  }
+  const financialPlan = planShopeeSaleWrite(finance,existingSale);
+  const financialColumns = financialPlan.columns;
+  const productValue = shopeeFinanceProjection(finance).products ?? 0;
+  const rawPayload = { ...(previous.payload || {}), recovery: true, shop_id: shopId, order };
 
-  const { data: savedSale, error: saleError } = await db.from("venda").upsert({
+  const saleUpdate = {
     marketplace: "shopee",
     order_id: orderSn,
     status_id: statusRow?.id || null,
     status_original: String(order.order_status || "unknown"),
-    valor_produtos: productValue,
-    valor_frete: shipping,
-    valor_liquido: productValue + shipping,
+    ...financialColumns,
     data_venda: epochDate(order.create_time),
     shipment_id: String(order.package_list?.[0]?.package_number || ""),
     raw_data: {
+      ...previous,
+      shopee_finance: finance,
+      ...(financialPlan.legacy?{shopee_finance_legacy:financialPlan.legacy}:{}),
       payload: rawPayload,
       marketplace_account_id: account.id,
       marketplace_nickname: account.nickname || account.name
     },
     updated_at: new Date().toISOString()
-  }, { onConflict: "marketplace,order_id" }).select("id").single();
+  };
+  const mutation=existingSale
+    ? db.from("venda").update(saleUpdate).eq("id",existingSale.id).eq("updated_at",existingSale.updated_at)
+    : db.from("venda").insert(saleUpdate);
+  const { data: savedSale,error:saleError }=await mutation.select("id").single();
   if (saleError) throw saleError;
 
   for (const item of items) {
     const sku = String(item.model_sku || item.item_sku || "").trim();
     if (!sku) continue;
     const quantity = Math.max(1, number(item.model_quantity_purchased || 1));
-    const unitPrice = number(item.model_discounted_price || item.discounted_price);
+    const unitPrice = number(item.model_discounted_price ?? item.discounted_price);
     const { error } = await db.from("venda_item").upsert({
       venda_id: savedSale.id, order_id: orderSn, sku, quantidade: quantity,
       valor_unitario: unitPrice, valor_total: unitPrice * quantity, raw_data: { order_item: item }

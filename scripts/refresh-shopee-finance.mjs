@@ -5,8 +5,9 @@ import nextEnv from '@next/env';
 import { createClient } from '@supabase/supabase-js';
 import { randomUUID, createHmac } from 'node:crypto';
 import { sha, parseLossless, signed, amounts, decimal } from './financial-import-core.mjs';
+import { historicalPaymentExpected, needsHistoricalOrderDetail, validateHistoricalOrderDetails, historicPaymentEvidence } from './shopee-historical-payments.mjs';
 import { captureShopeeOrderFinance, reconcileShopeeSettlement, attachShopeeSettlement,
-  planShopeeSaleWrite, mayReuseShopeeEscrowDetail, shopeeFinanceProjection, shouldFetchShopeePreview, makeShopeePreview, attachShopeePreview, reconcileShopeePreviewRelease } from '../lib/shopee-finance.mjs';
+  moneyCents, planShopeeSaleWrite, mayReuseShopeeEscrowDetail, shopeeFinanceProjection, shouldFetchShopeePreview, makeShopeePreview, attachShopeePreview, reconcileShopeePreviewRelease } from '../lib/shopee-finance.mjs';
 
 nextEnv.loadEnvConfig(process.cwd(), false, {info(){},error(){}});
 const args=process.argv.slice(2);
@@ -26,7 +27,7 @@ const expectedProject='ukfefrdaivqzxeeknmqr.supabase.co';
 if(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).hostname!==expectedProject)throw Error('Unexpected Supabase project');
 const db=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
 const runId=randomUUID();
-const summary={runId,mode:stored?'stored_only':write?'write':'dry-run',applySales:apply,window,accounts:[],collectorVersion:'shopee-refresh-v2'};
+const summary={runId,mode:stored?'stored_only':write?'write':'dry-run',applySales:apply,window,accounts:[],collectorVersion:'shopee-refresh-v3-historical-payment'};
 const host='https://partner.shopeemobile.com';
 const read=async q=>{const r=await q;if(r.error)throw Error('Database failure: '+r.error.code);return r.data;};
 const chunk=(rows,size)=>Array.from({length:Math.ceil(rows.length/size)},(_,i)=>rows.slice(i*size,(i+1)*size));
@@ -149,7 +150,30 @@ async function financeAccount(a,out) {
   // A post-release wallet adjustment can concern a sale outside the requested release period.
   const outside=new Set(wallet.filter(w=>w.original_payload?.order_sn&&/ADJUSTMENT|REFUND|RETURN/i.test(w.original_payload.transaction_type||'')).map(w=>w.original_payload.order_sn).filter(sn=>!releases.has(sn)));
   if(outside.size){for(const [sn,r] of await priorReleases(a,outside)) releases.set(sn,r);}
-  out.wallet=wallet.length;out.releases=releaseRows.length;out.adjustmentsWithoutRelease=[...outside].filter(sn=>!releases.has(sn)).length;
+  out.wallet=wallet.length;out.releases=releaseRows.length;
+  const positiveRelease=sn=>(moneyCents(releases.get(sn)?.original_payload?.payout_amount)??0)>0;
+  const unmatchedAdjustments=[...outside].filter(sn=>!releases.has(sn));
+  out.adjustmentsWithoutRelease=unmatchedAdjustments.length;
+  out.adjustmentExceptions=wallet.filter(w=>unmatchedAdjustments.includes(w.original_payload?.order_sn)&&/ADJUSTMENT|REFUND|RETURN/i.test(w.original_payload?.transaction_type||'')).slice(0,100).map(w=>({
+    orderSn:w.original_payload.order_sn,transactionId:w.external_id,type:w.original_payload.transaction_type,occurredAt:w.occurred_at,signedAmount:w.signed_amount
+  }));
+  // Count wallet reconciliation separately from official escrow-detail
+  // verification; a zero/refund release is not a positive wallet credit.
+  out.positiveEscrowReleases=0;out.walletCreditMatched=0;out.walletCreditPending=0;out.walletCreditAmbiguous=0;
+  out.walletCreditExceptions=[];
+  for(const [sn,r] of releases){
+    if(!positiveRelease(sn))continue;
+    out.positiveEscrowReleases++;
+    const expected=moneyCents(r.original_payload.payout_amount);
+    const credits=wallet.filter(w=>w.original_payload?.order_sn===sn&&w.original_payload?.transaction_type==='ESCROW_VERIFIED_ADD');
+    const exact=credits.filter(w=>w.account_id===a.id&&w.original_payload.money_flow==='MONEY_IN'&&moneyCents(w.signed_amount)===expected&&moneyCents(w.original_payload.amount)===expected);
+    if(credits.length===1&&exact.length===1)out.walletCreditMatched++;
+    else {
+      const kind=credits.length?'ambiguous':'pending';
+      if(credits.length)out.walletCreditAmbiguous++;else out.walletCreditPending++;
+      if(out.walletCreditExceptions.length<100)out.walletCreditExceptions.push({orderSn:sn,release:r.occurred_at,payout:r.signed_amount,credits:credits.map(w=>({id:w.external_id,amount:w.signed_amount,at:w.occurred_at})),state:kind});
+    }
+  }
   // Correct existing sales only. Include release-linked sales created before the window.
   const saleSelect='id,order_id,raw_data,updated_at,valor_produtos,valor_frete,valor_taxas,valor_descontos,valor_liquido,data_pagamento,data_liberacao';
   const sales=await pages(()=>db.from('venda').select(saleSelect).eq('marketplace','shopee').eq('raw_data->>marketplace_account_id',a.id).gte('data_venda',window.start).lt('data_venda',window.end));
@@ -185,28 +209,40 @@ async function financeAccount(a,out) {
     if(s.state==='detail_conflict')out.conflicts++;
     settlements.set(sn,s);
   }
-  const invoices=new Map();
-  if(!stored&&process.env.SHOPEE_INVOICE_VALUES_ENABLED==='1'){
-    const need=[...existing.values()].filter(s=>s.raw_data?.shopee_finance?.invoice?.status!=='verified_formula');
+  const observations=new Map();
+  const invoiceEnabled=process.env.SHOPEE_INVOICE_VALUES_ENABLED==='1';
+  if(!stored){
+    const need=[...existing.values()].filter(s=>needsHistoricalOrderDetail(s,positiveRelease(s.order_id),invoiceEnabled));
+    out.orderDetailRequested=need.length;
+    // One order-detail request for up to 50 explicit local IDs. Keep invoice
+    // rollout independent from recovery of the authoritative pay_time.
     for(const batch of chunk(need,50)){
       const refs=batch.map(s=>s.order_id);
-      const {response:r,evidence}=await request(a,'shopee_order_finance','/api/v2/order/get_order_detail',{order_sn_list:refs.join(','),request_order_status_pending:'true',response_optional_fields:'invoice_values,item_list,total_amount,actual_shipping_fee,actual_shipping_fee_confirmed,pay_time'},out);
-      if(!Array.isArray(r.order_list)||r.order_list.some(o=>!refs.includes(String(o.order_sn))))throw Error('Order financial detail identity mismatch');
-      for(const order of r.order_list) {
-        const sn=String(order.order_sn);
-        if(invoices.has(sn))throw Error('Duplicate order in financial detail');
-        invoices.set(sn,{order,evidenceId:evidence.id,observedAt:evidence.collected_at});
+      const optional=['item_list','total_amount','actual_shipping_fee','actual_shipping_fee_confirmed','pay_time','update_time',...(invoiceEnabled?['invoice_values']:[])];
+      const {response:r,evidence}=await request(a,'shopee_order_finance','/api/v2/order/get_order_detail',{order_sn_list:refs.join(','),...(invoiceEnabled?{request_order_status_pending:'true'}:{}),response_optional_fields:optional.join(',')},out);
+      const validated=validateHistoricalOrderDetails(refs,r);
+      for(const [sn,order] of validated.orders) {
+        if(observations.has(sn))throw Error('Duplicate historical order in financial detail');
+        observations.set(sn,{order,evidenceId:evidence.id,observedAt:evidence.collected_at});
       }
-      out.invoiceMissing+=refs.length-r.order_list.length;
+      out.orderDetailMissing+=validated.missing.length;
+      if(invoiceEnabled)out.invoiceMissing+=validated.missing.length;
     }
   }
   for(const sale of existing.values()){
     const raw=sale.raw_data||{};
     if(raw.marketplace_account_id!==a.id)throw Error('Cross-account sale');
-    const captureEvidence=invoices.get(sale.order_id);
+    const captureEvidence=observations.get(sale.order_id);
     const order=captureEvidence?.order||raw.payload?.order;
     if(!order){out.missingOrder++;continue;}
     let finance=captureShopeeOrderFinance(a.id,sale.order_id,order,raw.shopee_finance);
+    const paymentExpected=historicalPaymentExpected(finance.order.status,positiveRelease(sale.order_id));
+    if(paymentExpected&&!finance.order.paidAt){
+      out.paymentTimeMissing++;
+      if(out.paymentTimeExceptions.length<100)out.paymentTimeExceptions.push({orderSn:sale.order_id,status:finance.order.status});
+    }
+    const paymentProof=captureEvidence?historicPaymentEvidence(finance,order,captureEvidence):null;
+    if(paymentProof&&!raw.shopee_payment_time_evidence&&!(raw.shopee_finance?.order?.paidAt||raw.payload?.order?.pay_time))out.paymentTimeRecovered++;
     if(captureEvidence&&write&&finance.invoice.updateTime===Number(order.update_time)&&finance.invoice.status==="verified_formula")
       finance={...finance,invoice:{...finance.invoice,evidenceId:captureEvidence.evidenceId,observedAt:captureEvidence.observedAt}};
     const settlement=settlements.get(sale.order_id);
@@ -237,22 +273,22 @@ async function financeAccount(a,out) {
     if(finance.invoice.status==='verified_formula')out.invoiceVerified++;
     if(sale.valor_frete===1&&typeof raw.payload?.order?.actual_shipping_fee_confirmed==='boolean'&&raw.payload.order.actual_shipping_fee_confirmed)out.falseFreightCandidates++;
     const changes=Object.entries(columns).some(([k,v])=>k.startsWith('valor_')?(v==null?sale[k]!=null:sale[k]==null||Number(sale[k])!==v):Date.parse(sale[k])!==Date.parse(v))||
-      JSON.stringify(raw.shopee_finance)!==JSON.stringify(finance);
+      JSON.stringify(raw.shopee_finance)!==JSON.stringify(finance)||(write&&!!paymentProof&&!raw.shopee_payment_time_evidence);
     if(!changes)continue;
     out.plannedUpdates++;
     if(apply){
-      const saved=await read(db.from('venda').update({...columns,raw_data:{...raw,shopee_finance:finance,...(plan.legacy?{shopee_finance_legacy:plan.legacy}:{})},updated_at:new Date().toISOString()})
+      const saved=await read(db.from('venda').update({...columns,raw_data:{...raw,shopee_finance:finance,...(plan.legacy?{shopee_finance_legacy:plan.legacy}:{}),...(paymentProof&&!raw.shopee_payment_time_evidence?{shopee_payment_time_evidence:paymentProof}:{})},updated_at:new Date().toISOString()})
         .eq('id',sale.id).eq('updated_at',sale.updated_at).eq('marketplace','shopee').eq('raw_data->>marketplace_account_id',a.id).select('id'));
       if(saved.length!==1){out.concurrent++;continue;}out.salesUpdated++;
     }
   }
-  out.status=out.conflicts||out.concurrent||out.adjustmentsWithoutRelease||out.staleDetails||out.missingOrder||out.invoiceMissing||out.releasesWithoutSale||out.previewDeferred||out.previewFailed?'partial':'complete';
+  out.status=out.conflicts||out.concurrent||out.adjustmentsWithoutRelease||out.staleDetails||out.missingOrder||out.invoiceMissing||out.releasesWithoutSale||out.previewDeferred||out.previewFailed||out.orderDetailMissing||out.paymentTimeMissing||out.walletCreditPending||out.walletCreditAmbiguous?'partial':'complete';
 }
 const accounts=await read(db.from('config_marketplace_accounts').select(stored?'id,name,marketplace,shop_id,account_id':'id,name,marketplace,shop_id,account_id,client_id,client_secret,access_token,token_expires_at,api_base_url').eq('marketplace','shopee').in('name',names));
 if(accounts.length!==names.length||new Set(accounts.map(a=>a.name)).size!==names.length)throw Error('Account selection mismatch');
 if(write)await read(db.from('financial_import_runs').insert({id:runId,period_start:window.start,period_end:window.end,collector_version:summary.collectorVersion,status:'running'}));
 for(const a of accounts){
-  const out={account:a.name,status:'running',requests:{},inserted:0,replayed:0,detailReused:0,previewReleaseReused:0,previewRequests:0,previewDeferred:0,previewFailed:0,previewAvailable:0,staleDetails:0,conflicts:0,confirmed:0,pending:0,invoiceVerified:0,invoiceMissing:0,missingOrder:0,falseFreightCandidates:0,plannedUpdates:0,protectedLegacy:0,salesUpdated:0,concurrent:0};
+  const out={account:a.name,status:'running',requests:{},inserted:0,replayed:0,detailReused:0,previewReleaseReused:0,previewRequests:0,previewDeferred:0,previewFailed:0,previewAvailable:0,orderDetailRequested:0,orderDetailMissing:0,paymentTimeRecovered:0,paymentTimeMissing:0,paymentTimeExceptions:[],staleDetails:0,conflicts:0,confirmed:0,pending:0,invoiceVerified:0,invoiceMissing:0,missingOrder:0,falseFreightCandidates:0,plannedUpdates:0,protectedLegacy:0,salesUpdated:0,concurrent:0};
   summary.accounts.push(out);
   try{await financeAccount(a,out);}catch(e){out.status='partial';out.error=e instanceof Error?e.message:'Unexpected failure';}
   console.log(JSON.stringify(out));

@@ -3,16 +3,21 @@
   "base": "4c2b0f62ed836892cc47d8d1e2220dedbf397c1b",
   "files": [
     ".smart-deploy-plan.json",
+    "app/page.tsx",
     "app/vendas/page.tsx",
     "docs/gmud-shopee-finance-v3.md",
     "lib/inventory.ts",
     "lib/marketplaces/shopee/client.ts",
+    "lib/mercado-livre-sale-finance.ts",
     "lib/shopee-finance.d.mts",
     "lib/shopee-finance.mjs",
     "lib/shopee-orders.ts",
     "scripts/recover-shopee-sales-30d.mjs",
     "scripts/refresh-shopee-finance.mjs",
     "scripts/validate-shopee-invoice-values.mjs",
+    "tests/helpers/page-harness.ts",
+    "tests/inventory-sale-financial-persistence.test.ts",
+    "tests/mercado-livre-finance-prevention.test.ts",
     "tests/shopee-finance.test.mjs"
   ],
   "dependenciesChanged": false

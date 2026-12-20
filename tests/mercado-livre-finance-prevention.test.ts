@@ -4,7 +4,8 @@ import * as salesData from '../lib/sales-data';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {captureSaleFinance,confirmedSaleFinance,approvedOrderShipping,saleNetTotal} from '../lib/mercado-livre-sale-finance';
+import {captureSaleFinance,confirmedSaleFinance,approvedOrderShipping,saleNetTotal,observedShopeeSaleFinance} from '../lib/mercado-livre-sale-finance';
+import {captureShopeeOrderFinance,makeShopeePreview,attachShopeePreview,attachShopeeSettlement} from '../lib/shopee-finance.mjs';
 const order={id:'2000019059510612',currency_id:'BRL',payments:[{id:'ok'},{id:'cancel'},{id:'reject'},{id:'ok'}]};
 const approved={id:'ok',collector_id:'seller',order:{id:order.id,type:'mercadolibre'},currency_id:'BRL',status:'approved',transaction_amount:79,shipping_amount:27.99,transaction_details:{net_received_amount:68.73},date_last_updated:'2026-11-20T12:00:00Z',charges_details:[
  {id:'shipping',accounts:{from:'collector',to:'carrier'},amounts:{original:27.99}},
@@ -44,11 +45,27 @@ test('sale registration has no financial capture write and sales preserve the le
 test('order shipping excludes rejected/cancelled attempts and duplicate approved payments',()=>{
  assert.equal(approvedOrderShipping([{id:'ok',status:'approved',shipping_cost:27.99},{id:'ok',status:'approved',shipping_cost:27.99},{id:'cancel',status:'cancelled',shipping_cost:11.99},{id:'reject',status:'rejected',shipping_cost:11.99}]),27.99);
 });
-test('dashboard never substitutes old formula or technical zero; Shopee calculation stays unchanged',()=>{
+const shopeeOrder={order_sn:'shopee',order_status:'READY_TO_SHIP',update_time:1797723681,pay_time:1797723681,total_amount:122.04,
+ item_list:[{model_discounted_price:110,model_quantity_purchased:1}]};
+const shopeeCapture=captureShopeeOrderFinance('sp-ed','shopee',shopeeOrder);
+const shopeePreview=attachShopeePreview(shopeeCapture,makeShopeePreview(shopeeCapture,{order_sn:'shopee',order_income:{
+ order_original_price:110,order_discounted_price:110,order_seller_discount:0,seller_return_refund:0,total_adjustment_amount:0,
+ buyer_paid_shipping_fee:12.04,final_shipping_fee:-12.04,escrow_amount:74.6,escrow_amount_after_adjustment:74.6,net_commission_fee:13.86,net_service_fee:21.54
+}},'2026-12-19T23:45:00Z'));
+const shopeeRaw={marketplace_account_id:'sp-ed',payload:{order:shopeeOrder},shopee_finance:shopeePreview};
+
+test('dashboard uses official Shopee paid forecast or confirmed release, not a legacy formula or technical zero',()=>{
  const ml={marketplace:'mercado_livre',valor_liquido:108.71,raw_data:{financial_capture:{state:'complete',commercial_net:68.73}}};
- const shopee={marketplace:'shopee',valor_produtos:100,valor_taxas:10,valor_descontos:5,valor_frete:20};
- assert.equal(saleNetTotal([ml]),68.73);assert.equal(saleNetTotal([shopee]),65);
- assert.equal(saleNetTotal([ml,shopee]),133.73000000000002);
+ const legacy={marketplace:'shopee',order_id:'shopee',valor_produtos:122.04,valor_taxas:0,valor_descontos:0,valor_frete:1};
+ const shopee={...legacy,raw_data:shopeeRaw};
+ assert.equal(saleNetTotal([ml]),68.73);assert.equal(saleNetTotal([legacy]),null);
+ assert.equal(saleNetTotal([shopee]),74.6);
+ assert.equal(saleNetTotal([ml,shopee]),68.73+74.6);
+ assert.equal(saleNetTotal([{...shopee,order_id:'other'}]),null);
+ assert.equal(saleNetTotal([{...shopee,raw_data:{...shopeeRaw,marketplace_account_id:'other'}}]),null);
+ const settled=attachShopeeSettlement(shopeePreview,{state:'confirmed',releaseTime:1798000000,netCents:7000,buyerShippingCents:1204,finalShippingCents:-1204,netFeesCents:4000,payoutCents:7000});
+ assert.equal(saleNetTotal([{...shopee,raw_data:{...shopeeRaw,shopee_finance:settled}}]),70);
+ assert.equal(observedShopeeSaleFinance(shopee)?.netShipping,0);
  assert.equal(saleNetTotal([{...ml,raw_data:{financial_capture:{state:'partial',commercial_net:null}}},shopee]),null);
  assert.equal(saleNetTotal([{...ml,raw_data:{financial_capture:{state:'partial',previous_success:{state:'complete',commercial_net:68.73}}}}]),68.73);
 });
@@ -75,7 +92,8 @@ test('sales page uses linked Mercado Pago net and shipping charges without an im
   {...base,id:'confirmed',order_id:'confirmed',marketplace:'mercado_livre',valor_liquido:68.73,raw_data:{financial_capture:{state:'partial',previous_success:{state:'complete',commercial_net:68.73}}}},
   {...base,id:'conventional',order_id:'conventional',marketplace:'mercado_livre',valor_liquido:47.43,raw_data:raw('xd_drop_off','payment-1')},
   {...base,id:'flex',order_id:'flex',marketplace:'mercado_livre',valor_liquido:43.40,raw_data:raw('self_service','payment-2')},
-  {...base,id:'shopee',order_id:'shopee',marketplace:'shopee',valor_liquido:50,raw_data:{}}
+  {...base,id:'shopee',order_id:'shopee',marketplace:'shopee',valor_liquido:50,raw_data:shopeeRaw},
+  {...base,id:'shopee-legacy',order_id:'shopee-legacy',marketplace:'shopee',valor_liquido:50,raw_data:{}}
  ],marketplace_payment_finance:[
   payment('conventional','payment-1',34.99,16.99,19.94,[charge('shipping','shipping',27.49),charge('commission','fee',4.52),charge('processing','fee',0.03)]),
   payment('flex','payment-2',44.90,10.99,43.40,[charge('fees','fee',12.49)])
@@ -88,7 +106,14 @@ test('sales page uses linked Mercado Pago net and shipping charges without an im
  const tree=await page({});const rows=elements(tree).find(n=>Array.isArray(n.props.rows))!.props.rows;
  const net=(id:string)=>rows.find((r:any)=>r.id===id).details.find((d:any)=>/Líquido|líquido/.test(d.label));
  assert.equal(net('pending').value,'Aguardando conciliação');
- assert.match(net('confirmed').value,/68,73/);assert.match(net('shopee').value,/50,00/);
+ assert.match(net('confirmed').value,/68,73/);
+ const shopeeDetail=(id:string,label:string)=>rows.find((r:any)=>r.id===id).details.find((d:any)=>d.label===label)?.value;
+ assert.match(shopeeDetail('shopee','Líquido previsto do vendedor (escrow)'),/74,60/);
+ assert.match(shopeeDetail('shopee','Frete pago pelo comprador'),/12,04/);
+ assert.match(shopeeDetail('shopee','Frete líquido do vendedor'),/0,00/);
+ assert.equal(shopeeDetail('shopee','Líquido confirmado na liquidação'),'Aguardando conciliação Shopee');
+ assert.equal(shopeeDetail('shopee-legacy','Líquido confirmado na liquidação'),'Aguardando conciliação Shopee');
+ assert.equal(rows.find((r:any)=>r.id==='shopee').financeConfirmed,false);
  assert.match(net('conventional').value,/19,94/);assert.match(net('flex').value,/43,40/);
  const logistics=(id:string)=>rows.find((r:any)=>r.id===id).details.find((d:any)=>d.label==='Despesa logística nos pagamentos').value;
  assert.match(logistics('conventional'),/^-.*27,49/);assert.match(logistics('flex'),/0,00/);

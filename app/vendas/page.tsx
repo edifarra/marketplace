@@ -1,3 +1,4 @@
+import { isMlMeiAccountName } from "@/lib/mercado-livre-fiscal-reader";
 import { confirmedSaleFinance } from "@/lib/mercado-livre-sale-finance";
 import { captureShopeeOrderFinance, shopeeFinanceProjection } from "@/lib/shopee-finance.mjs";
 import { hasSalePaymentContext, linkedSalePaymentFinance, loadAllSalesRows, loadSalePaymentBatches, type LinkedPaymentFinance } from "@/lib/sales-data";
@@ -116,6 +117,8 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     const shopeeMoney = (value: number | null | undefined) => value == null ? "Não informado" : money(value);
     const shippingHistory = extractShippingHistory(raw);
     const deferred = deferredShipping(sale);
+    const fulfillmentAction = saleShippingAction(sale);
+    const nfePending = sale.marketplace === "mercado_livre" && isMlMeiAccountName(account?.name) && fulfillmentAction === "emit_dce";
     const labelPrinted = Boolean(raw.marketplace_label_printed_at) && saleShippingAction(sale) === "print_label";
     const shippingOverdue = overduePrintedLabel(sale);
     const labelPrintedAt = saleLabelPrintedAt(sale);
@@ -160,8 +163,8 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
       unpaid: isUnpaidSale(sale),
       shippingOverdue,
       flex: isFlexShipping(shipping),
-      shippingAction: deferred ? null : saleShippingAction(sale),
-      shippingActionText: deferred?.label || null,
+      shippingAction: deferred || nfePending ? null : fulfillmentAction,
+      shippingActionText: deferred?.label || (nfePending ? "NF-e pendente — faturador Mercado Livre" : null),
       sortGroup: saleShippingAction(sale) ? 0 : deferred ? 1 : 2,
       shopRank: saleShopRank(sale.marketplace, String(raw.marketplace_nickname || account?.nickname || account?.name || "")),
       saleTimestamp: saleTimestamp(sale),

@@ -18,6 +18,7 @@ export function loadPage(path: string, mocks: Record<string, unknown>, source?: 
       // Execute the actual pure financial module, not a stub or a component proxy.
       if (name === "@/lib/shopee-finance.mjs" || name === "./shopee-finance.mjs")
         return requireModule("../../lib/shopee-finance.mjs");
+      if (name === "@/lib/sales-mobile-presentation") return requireModule("../../lib/sales-mobile-presentation");
       if (name === "@/lib/mercado-livre-packages") return requireModule("../../lib/mercado-livre-packages");
       if (name === "react/jsx-runtime") return requireModule(name);
       if (name === "next/link") return { default: "a", __esModule: true };

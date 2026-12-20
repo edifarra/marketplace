@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CHAT_CONVERSATION_TYPES } from "@/lib/marketplace-conversation-scope";
 import { Sidebar } from "@/app/components/sidebar";
+import { MobileFilterPanel } from "@/app/components/mobile-filter-panel";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { ConversationView, prepareConversationRows, sortConversationRows } from "@/lib/marketplace-conversation-view";
 import { ConversationGrid } from "./conversation-grid";
@@ -63,8 +64,8 @@ export default async function ChatsQuestionsPage({ searchParams }: { searchParam
   return <main className="shell"><Sidebar/><section className="main">
     <div className="topbar"><div><h1>Chats e Perguntas</h1><div className="subtitle">Atendimento unificado do Mercado Livre e da Shopee.</div></div></div>
     {error && <div className="form-error">{error.message}</div>}
-    <section className="card form-card"><form method="get"><input type="hidden" name="tab" value={tab}/>
-      <div className="table-toolbar"><div><h2>Filtros</h2><div className="muted">Localize atendimentos por loja, situação, SLA ou produto.</div></div><div className="row-actions"><button className="secondary">Aplicar</button><a className="secondary link-button" href="/chats-perguntas">Limpar</a></div></div>
+    <MobileFilterPanel id="chat-filter-form" activeCount={Object.values(filters).filter(Boolean).length}><form method="get"><input type="hidden" name="tab" value={tab}/>
+      <div className="table-toolbar"><div className="mobile-filter-desktop-heading"><h2>Filtros</h2><div className="muted">Localize atendimentos por loja, situação, SLA ou produto.</div></div><div className="row-actions"><button className="secondary">Aplicar</button><a className="secondary link-button" href="/chats-perguntas">Limpar</a></div></div>
       <div className="form-grid chat-filter-grid">
         <label>Marketplace<select name="marketplace" defaultValue={filters.marketplace}><option value="">Todos</option><option value="mercado_livre">Mercado Livre</option><option value="shopee">Shopee</option></select></label>
         <label>Loja<select name="store" defaultValue={filters.store}><option value="">Todas</option>{(accounts.data || []).map(account => <option key={account.id} value={account.id}>{account.nickname || account.name}</option>)}</select></label>
@@ -74,7 +75,7 @@ export default async function ChatsQuestionsPage({ searchParams }: { searchParam
         <label>De<input type="date" name="from" defaultValue={filters.from}/></label><label>Até<input type="date" name="to" defaultValue={filters.to}/></label>
         <label className="checkbox-label"><input type="checkbox" name="unread" value="1" defaultChecked={Boolean(filters.unread)}/> Somente não lidas</label>
       </div>
-    </form></section>
+    </form></MobileFilterPanel>
     <section className="card"><nav className="conversation-tabs" aria-label="Período dos chats"><Link className={tab === "today" ? "active" : ""} href={href(1, filters, "today")}>Atendendo hoje</Link><Link className={tab === "all" ? "active" : ""} href={href(1, filters, "all")}>Todos os chats</Link></nav><div className="muted">Registros {total ? from + 1 : 0}-{Math.min(from + plan.pageSize, total)} de {total}</div><ConversationGrid rows={rows} initialCursor={plan.cursor} view={view} pageSize={plan.pageSize}/>
       <div className="form-actions"><Link className="secondary" href={href(Math.max(1, currentPage - 1), filters, tab)}>Anterior</Link><span>Página {currentPage} de {pages}</span><Link className="secondary" href={href(Math.min(pages, currentPage + 1), filters, tab)}>Próxima</Link></div>
     </section>

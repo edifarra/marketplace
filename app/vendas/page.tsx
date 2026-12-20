@@ -5,6 +5,8 @@ import { Sidebar } from "../components/sidebar";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { SalesGrid, type SaleGridRow } from "./sales-grid";
 import { UpdateSalesButton } from "./update-sales-button";
+import { MobileFilterPanel } from "../components/mobile-filter-panel";
+import { saleMobileThumbnail } from "@/lib/sales-mobile-presentation";
 import { deferredShipping, extractSaleShipping, overduePrintedLabel, saleLabelPrintedAt, saleShippingAction } from "@/lib/sales-fulfillment";
 import { groupMercadoLivrePackageRows } from "@/lib/mercado-livre-packages";
 
@@ -217,7 +219,8 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
         quantity: Number(item.quantidade || 0),
         unitValue: money(Number(item.valor_unitario || 0)),
         totalValue: money(Number(item.valor_total || 0)),
-        imageUrl: `/api/vendas/${sale.id}/imagem?sku=${encodeURIComponent(String(item.sku || ""))}`
+        imageUrl: `/api/vendas/${sale.id}/imagem?sku=${encodeURIComponent(String(item.sku || ""))}`,
+        mobileThumbnailUrl: saleMobileThumbnail(raw, String(item.sku || ""), sale.marketplace)
       })),
       shippingHistory
     };
@@ -234,7 +237,7 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     ? row.shipmentIds.map(id => `${row.marketplaceCode}:${row.accountId}:${id}`)
     : row.orderIds.map(id => `${row.marketplaceCode}:${row.accountId}:order:${id}`))).size;
 
-  return <main className="shell"><Sidebar /><section className="main">
+  return <main className="shell"><Sidebar /><section className="main sales-page">
     <div className="topbar sales-topbar">
       <div><h1>Vendas</h1><div className="subtitle">Vendas efetivas recebidas dos marketplaces e seus status mais recentes.</div></div>
       <div className="sales-topbar-actions">
@@ -242,10 +245,10 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
         <UpdateSalesButton />
       </div>
     </div>
-    <section className="card form-card">
+    <MobileFilterPanel id="sales-filter-form" activeCount={Number(Boolean(orderIdFilter))+Number(Boolean(skuFilter))} className="sales-filter-card">
       <form action="/vendas" method="get">
         <div className="table-toolbar">
-          <div><h2>Filtros</h2><div className="muted">Localize uma venda pelo pedido, pelo SKU ou pelos dois campos.</div></div>
+          <div className="mobile-filter-desktop-heading"><h2>Filtros</h2><div className="muted">Localize uma venda pelo pedido, pelo SKU ou pelos dois campos.</div></div>
           <div className="row-actions"><button className="secondary" type="submit">Aplicar</button><a className="secondary link-button" href="/vendas">Limpar filtros</a></div>
         </div>
         <div className="form-grid">
@@ -253,8 +256,8 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
           <label>SKU do Produto<input name="sku" placeholder="Ex.: 345TC" defaultValue={urlParams?.sku || ""} /></label>
         </div>
       </form>
-    </section>
-    <section className="section card"><div className="table-toolbar"><div><h2>Vendas dos Marketplaces</h2><div className="muted">{filteredRows.length} linhas comerciais · {packageCount} pacotes · {orderCount} pedidos · {productCount} produtos · {shipmentCount} envios. Clique para visualizar os pedidos e itens.</div></div></div><SalesGrid rows={filteredRows} /></section>
+    </MobileFilterPanel>
+    <section className="section card sales-list-card"><div className="table-toolbar sales-list-heading"><div><h2>Vendas dos Marketplaces</h2><div className="muted sales-list-desktop-count">{filteredRows.length} linhas comerciais · {packageCount} pacotes · {orderCount} pedidos · {productCount} produtos · {shipmentCount} envios. Clique para visualizar os pedidos e itens.</div><div className="muted sales-list-mobile-count">{filteredRows.length.toLocaleString("pt-BR")} vendas · {productCount.toLocaleString("pt-BR")} itens</div></div></div><SalesGrid rows={filteredRows} /></section>
   </section></main>;
 }
 

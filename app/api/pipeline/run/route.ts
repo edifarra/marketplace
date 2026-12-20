@@ -4,6 +4,7 @@ import { getGoogleDriveSettings } from "@/lib/google-drive-config";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadProductsFromDriveImages } from "@/lib/product-loader";
 import { sendPendingProductsToConfiguredTarget } from "@/lib/product-sender";
+import { runProductLoadStage } from "@/lib/dashboard-product-load";
 import { processPendingProductPrices } from "@/lib/price-processor";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,13 @@ async function executePipeline(request: NextRequest) {
     return NextResponse.json({ error: "Nao autorizado" }, { status: 401 });
   }
 
+  // Dashboard-only combined import. The existing cron workflow is unchanged.
+  const importOnly = request.nextUrl.searchParams.get("import") === "1";
+  const importId = request.nextUrl.searchParams.get("importId") || "";
+  if (importOnly && (!dashboardAuthenticated || !forced || request.method !== "POST" || !/^[a-f0-9-]{36}$/i.test(importId))) {
+    return NextResponse.json({ error: "Nao autorizado" }, { status: 401 });
+  }
+  const reportDriveProgress = (progress: Record<string, unknown>) => saveDriveProgress(importOnly ? {...progress, importId} : progress);
   const supabase = supabaseAdmin();
   const settings = await getGoogleDriveSettings();
   const startedAt = new Date().toISOString();
@@ -57,12 +65,13 @@ async function executePipeline(request: NextRequest) {
     .single()
     .throwOnError();
 
+  let driveCompleted = false;
   try {
     if (!(await hasGoogleDriveConfig())) {
       throw new Error("Credenciais do Google Drive incompletas.");
     }
 
-    await saveDriveProgress({
+    await reportDriveProgress({
       status: "running",
       totalFiles: 0,
       processedFiles: 0,
@@ -73,8 +82,9 @@ async function executePipeline(request: NextRequest) {
       message: "Execucao manual iniciada. Buscando imagens no Google Drive."
     });
 
-    const driveResult = await collectDriveImages(saveDriveProgress);
-    const automatic = await runAutomaticStages(driveResult);
+    const driveResult = await collectDriveImages(reportDriveProgress);
+    if (importOnly && driveResult.totalFailed > 0) throw new Error(buildDriveCompletionMessage(driveResult));
+    const automatic = importOnly ? null : await runAutomaticStages(driveResult);
     const finishedAt = new Date().toISOString();
     const completionMessage = buildDriveCompletionMessage(driveResult);
 
@@ -100,13 +110,17 @@ async function executePipeline(request: NextRequest) {
       ...driveResult,
       message: completionMessage
     });
-    await saveDriveProgress({
+    await reportDriveProgress({
       status: "done",
       totalFiles: driveResult.totalTransferable,
       processedFiles: driveResult.totalMoved + driveResult.totalCopied + driveResult.totalFailed,
       percent: 100,
       message: completionMessage
     });
+    if (importOnly) {
+      driveCompleted = true;
+      return await runProductLoadStage(importId);
+    }
     return NextResponse.json({
       ok: true,
       runId: run.data.id,
@@ -116,6 +130,9 @@ async function executePipeline(request: NextRequest) {
       , automatic
     });
   } catch (error) {
+    if (driveCompleted) {
+      return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "Erro desconhecido no carregamento de produtos." }, { status: 500 });
+    }
     const finishedAt = new Date().toISOString();
     const message = error instanceof Error ? error.message : "Erro desconhecido na coleta do Google Drive.";
 
@@ -132,7 +149,7 @@ async function executePipeline(request: NextRequest) {
       .throwOnError();
 
     await upsertPipelineSettings(finishedAt, "ERRO", { message });
-    await saveDriveProgress({
+    await reportDriveProgress({
       status: "failed",
       totalFiles: 0,
       processedFiles: 0,

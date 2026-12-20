@@ -133,7 +133,7 @@ async function detailsFor(a,orders) {
   return selectLatest(rows,r=>r.external_id);
 }
 async function priorReleases(a,orders) {
-  const rows=[];for(const part of chunk([...orders],50))rows.push(...await pages(()=>db.from('financial_statement_entries').select('*').eq('account_id',a.id).eq('source','shopee_escrow').in('original_payload->>order_sn',part)));
+  const rows=[];for(const part of chunk([...orders],50))rows.push(...await pages(()=>db.from('financial_statement_entries').select('*').eq('account_id',a.id).eq('source','shopee_escrow').lt('occurred_at',window.start).in('original_payload->>order_sn',part)));
   const unique=selectLatest(rows,r=>r.external_id),result=new Map();
   for(const r of unique.values()){
     const sn=r.original_payload?.order_sn;
@@ -149,7 +149,17 @@ async function financeAccount(a,out) {
   for(const r of releaseRows){const sn=r.original_payload?.order_sn;if(!sn)throw Error('Release lacks order');if(releases.has(sn)&&releases.get(sn).external_id!==r.external_id)throw Error('Multiple releases: review instead of aggregating');releases.set(sn,r);}
   // A post-release wallet adjustment can concern a sale outside the requested release period.
   const outside=new Set(wallet.filter(w=>w.original_payload?.order_sn&&/ADJUSTMENT|REFUND|RETURN/i.test(w.original_payload.transaction_type||'')).map(w=>w.original_payload.order_sn).filter(sn=>!releases.has(sn)));
-  if(outside.size){for(const [sn,r] of await priorReleases(a,outside)) releases.set(sn,r);}
+  const linkedPrior=new Map();
+  if(outside.size){for(const [sn,r] of await priorReleases(a,outside)){releases.set(sn,r);linkedPrior.set(sn,r);}}
+  // A refund after escrow verification must join its original release.
+  // Use the corresponding historical wallet credit, without re-importing
+  // or counting it as a new December movement.
+  const priorWallet=[];
+  for(const part of chunk([...linkedPrior.keys()],50)){
+    priorWallet.push(...await pages(()=>db.from('financial_statement_entries').select('*').eq('account_id',a.id).eq('source','shopee_wallet').lt('occurred_at',window.start).in('original_payload->>order_sn',part)));
+  }
+  const walletReconciliation=[...selectLatest([...priorWallet,...wallet],w=>w.external_id).values()];
+  out.linkedPriorReleases=linkedPrior.size;
   out.wallet=wallet.length;out.releases=releaseRows.length;
   const positiveRelease=sn=>(moneyCents(releases.get(sn)?.original_payload?.payout_amount)??0)>0;
   const unmatchedAdjustments=[...outside].filter(sn=>!releases.has(sn));
@@ -159,15 +169,15 @@ async function financeAccount(a,out) {
   }));
   // Count wallet reconciliation separately from official escrow-detail
   // verification; a zero/refund release is not a positive wallet credit.
-  out.positiveEscrowReleases=0;out.walletCreditMatched=0;out.walletCreditPending=0;out.walletCreditAmbiguous=0;
+  out.positiveEscrowReleases=0;out.walletCreditMatched=0;out.walletCreditMatchedPrior=0;out.walletCreditPending=0;out.walletCreditAmbiguous=0;
   out.walletCreditExceptions=[];
   for(const [sn,r] of releases){
     if(!positiveRelease(sn))continue;
     out.positiveEscrowReleases++;
     const expected=moneyCents(r.original_payload.payout_amount);
-    const credits=wallet.filter(w=>w.original_payload?.order_sn===sn&&w.original_payload?.transaction_type==='ESCROW_VERIFIED_ADD');
+    const credits=walletReconciliation.filter(w=>w.original_payload?.order_sn===sn&&w.original_payload?.transaction_type==='ESCROW_VERIFIED_ADD');
     const exact=credits.filter(w=>w.account_id===a.id&&w.original_payload.money_flow==='MONEY_IN'&&moneyCents(w.signed_amount)===expected&&moneyCents(w.original_payload.amount)===expected);
-    if(credits.length===1&&exact.length===1)out.walletCreditMatched++;
+    if(credits.length===1&&exact.length===1){out.walletCreditMatched++;if(linkedPrior.has(sn))out.walletCreditMatchedPrior++;}
     else {
       const kind=credits.length?'ambiguous':'pending';
       if(credits.length)out.walletCreditAmbiguous++;else out.walletCreditPending++;

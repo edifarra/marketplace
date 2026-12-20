@@ -1,12 +1,13 @@
 /**
- * Import a trusted usage snapshot explicitly. No scheduler, provider requests or
- * writes occur on page load. Without --apply this command only validates data.
+ * Import or explicitly collect a trusted usage snapshot. No provider requests
+ * or writes occur on page load. Without --apply there are no database writes.
  * Use the protected database environment of the authorized operator.
  */
 import { readFileSync, statfsSync } from "node:fs";
 import { cpus, hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { INFRASTRUCTURE_SETTING, parseInfrastructureSnapshot, type InfrastructureSnapshot } from "../lib/dashboard-infrastructure";
+import { INFRASTRUCTURE_SETTING, mergeInfrastructureSnapshots, parseInfrastructureSnapshot, type InfrastructureSnapshot } from "../lib/dashboard-infrastructure";
+import { CLOUDINARY_USAGE_KEYS, collectCloudinaryCredits, resolveCloudinaryUsageAccounts } from "../lib/dashboard-infrastructure-collectors";
 import { supabaseAdmin } from "../lib/supabase-admin";
 
 async function measureVps(snapshot:InfrastructureSnapshot){
@@ -24,15 +25,37 @@ async function measureVps(snapshot:InfrastructureSnapshot){
   snapshot.metrics["VPS.CPU"]={used:after.total-before.total-(after.idle-before.idle),limit:after.total-before.total,unit:"ms CPU (amostra de 1s)",scope,observedAt:new Date().toISOString()};
 }
 async function main(){
-  const args=process.argv.slice(2), fileIndex=args.indexOf("--file");
-  if(fileIndex<0||!args[fileIndex+1]||args.some((a,i)=>i!==fileIndex+1&&!["--file","--apply","--vps"].includes(a)))throw new Error("Uso: npx tsx scripts/dashboard-infrastructure-snapshot.ts --file snapshot.json [--vps] [--apply]");
-  const snapshot=parseInfrastructureSnapshot(JSON.parse(readFileSync(args[fileIndex+1],"utf8")));
+  const args=process.argv.slice(2), flags=new Set<string>();
+  let file:string|undefined;
+  const usage="Uso: npx tsx scripts/dashboard-infrastructure-snapshot.ts [--file snapshot.json] [--vps] [--cloudinary] [--apply]";
+  for(let i=0;i<args.length;i++){
+    const flag=args[i];
+    if(!["--file","--vps","--cloudinary","--apply"].includes(flag)||flags.has(flag))throw new Error(usage);
+    flags.add(flag);
+    if(flag==="--file"){
+      file=args[++i];if(!file||file.startsWith("--"))throw new Error(usage);
+    }
+  }
+  if(!file&&!flags.has("--vps")&&!flags.has("--cloudinary"))throw new Error(usage);
+  const snapshot=parseInfrastructureSnapshot(file?JSON.parse(readFileSync(file,"utf8")):{version:1,metrics:{}});
   if(!snapshot)throw new Error("Snapshot de infraestrutura inválido.");
-  if(args.includes("--vps"))await measureVps(snapshot);
+  if(flags.has("--vps"))await measureVps(snapshot);
+  if(flags.has("--cloudinary")){
+    const {data,error}=await supabaseAdmin().from("settings").select("key,value").in("key",CLOUDINARY_USAGE_KEYS);
+    if(error)throw new Error("Não foi possível ler a configuração Cloudinary.");
+    snapshot.metrics["Cloudinary.CRD"]=await collectCloudinaryCredits(resolveCloudinaryUsageAccounts(new Map((data??[]).map(row=>[row.key,row.value])),process.env));
+  }
   const validated=parseInfrastructureSnapshot(snapshot);if(!validated)throw new Error("Medição inválida.");
   console.log(JSON.stringify(validated,null,2));
-  if(!args.includes("--apply"))return;
-  const {error}=await supabaseAdmin().from("settings").upsert({key:INFRASTRUCTURE_SETTING,value:validated,description:"[CONFIG_GERAL] Última medição de infraestrutura do painel"});
+  if(!flags.has("--apply"))return;
+  if(!Object.keys(validated.metrics).length)throw new Error("Não é permitido gravar um snapshot vazio.");
+  const admin=supabaseAdmin();
+  const {data,error:readError}=await admin.from("settings").select("value").eq("key",INFRASTRUCTURE_SETTING).maybeSingle();
+  if(readError)throw new Error("Não foi possível ler o snapshot anterior.");
+  const previous=parseInfrastructureSnapshot(data?data.value:{version:1,metrics:{}});
+  if(!previous)throw new Error("Snapshot anterior inválido; correção manual necessária.");
+  const merged=mergeInfrastructureSnapshots(previous,validated);
+  const {error}=await admin.from("settings").upsert({key:INFRASTRUCTURE_SETTING,value:merged,description:"[CONFIG_GERAL] Última medição de infraestrutura do painel"});
   if(error)throw new Error("Não foi possível registrar o snapshot.");
   console.log("Snapshot registrado.");
 }

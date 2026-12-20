@@ -28,7 +28,22 @@ Validação em modo leitura/local:
 ```bash
 npx tsx scripts/dashboard-infrastructure-snapshot.ts --file snapshot.json
 ```
-Na VPS autorizada, `--vps` inclui medições reais do host; o argumento `--apply` efetivamente grava a configuração no Supabase e requer autorização operacional e credenciais protegidas. O comando substitui o snapshot completo, por isso fornecer todas as medições vigentes. Sem agendamento ou chamada automática a provedores nesta GMUD. A integração e o agendamento dos coletores oficiais de Supabase, Vercel e Cloudinary, e a instalação do coletor VPS, precisam de validação de quotas, escopo, acesso e frequência antes da produção. A interface e o importador ficam preparados; até a primeira medição válida, apresenta indisponível.
+Na VPS autorizada, `--vps` inclui medições reais do host Linux. A opção `--cloudinary` consulta somente o endpoint de leitura de uso da Admin API, usando a configuração principal e, se configurada integralmente, a reserva. Usa os créditos retornados (usage/limit), exibindo a maior proporção entre contas com indicação do escopo. Uma conta indisponível interrompe a coleta, sem atribuir o percentual da outra à totalidade. Não há chamadas automáticas, nem exposição de credenciais. O horário é o da coleta, não uma garantia de atualização instantânea da API. O parâmetro `--file` é opcional quando se usa um dos coletores.
+
+O argumento `--apply` efetivamente grava a configuração no Supabase e requer autorização operacional e credenciais protegidas. A atualização parcial preserva as outras medições e não sobrescreve timestamps iguais ou mais recentes. Executar somente uma gravação por vez; não há trava distribuída e não se deve agendar execuções concorrentes. Uma medição ausente ou antiga permanece indisponível. Exemplo de leitura, somente em ambiente autorizado:
+
+```bash
+npx tsx scripts/dashboard-infrastructure-snapshot.ts --cloudinary
+npx tsx scripts/dashboard-infrastructure-snapshot.ts --vps
+```
+
+Antes da ativação:
+- Supabase: consultar consumo e limite de banco do projeto e as quotas de log ingestion/egress da organização; confirmar unidade, período e escopo. Comparar individualmente os tipos de transferência quando houver quotas distintas. Não usar métricas de consulta de logs como proxy de ingestão.
+- Vercel: verificar o uso e os limites reais do plano/escopo autorizado; confrontar a saída de leitura de `vercel billing usage --json` (CLI compatível) com os dados da conta. Não presumir quotas ou nomes de medidores ausentes.
+- Cloudinary: confirmar retorno real de créditos da conta principal e reserva, sem copiar credenciais. VPS: executar no host correto; chaves de escopo não devem conter informações sensíveis.
+- Validar o snapshot completo e autorizar separadamente a primeira gravação e a periodicidade. Proposta: quotas diariamente e VPS a cada 30 min, com um único processo serializado; não há cron novo nesta GMUD.
+
+Até a primeira medição válida, os indicadores permanecem cinza e sem percentual; Supabase e Vercel ainda dependem de coleta e verificação das fontes reais.
 
 ## Adequação mobile de Vendas e Chats e Perguntas
 
@@ -37,3 +52,12 @@ Na VPS autorizada, `--vps` inclui medições reais do host; o argumento `--apply
 - A primeira miniatura é exibida apenas quando a foto do SKU exato já consta do payload persistido, por CDN autorizada do marketplace, em HTTPS e com carregamento lazy. Não há consultas extras ao Supabase, API de itens ou proxy de imagens para preencher a lista. Se não houver foto confiável, usa-se um ícone; a visualização das fotos nos detalhes permanece como antes.
 - Um componente de expansão mobile compartilhado por Vendas e Chats e Perguntas mantém os formulários GET originais, inicialmente recolhidos, com contagem de filtros ativos. Até 900 px os controles ficam compactos; em desktop continuam expostos. Não se alteram os filtros, RPC, regras de atendimento, SLA, quadros de conversa ou o menu além da evolução já consolidada no candidato anterior.
 - Validar visualmente com iPhone e Android, incluindo 320/375/390 px, filtros marcados, nomes de loja/SKU e status longos, pedidos agrupados, fotos ausentes, ação em processamento e detalhes expandidos; validar também a tabela e os filtros desktop antes de autorizar a publicação. Não houve testes em produção.
+
+
+## Roteiro de homologação e publicação controlada
+
+1. No notebook, conferir checkout limpo, SHA da main remota e SHA/alias efetivamente ativo na Vercel, além da versão operacional do worker. O plano de candidato usa a base de desenvolvimento e não comprova a produção.
+2. Validar a integridade do bundle candidato com `git bundle verify` e importar em branch isolada; não enviar diretamente para main. Executar `npm run check:smart -- --candidate` e `npm run plan:smart:candidate`.
+3. Confirmar estornos exclusivamente na aba Devoluções, valores brutos sem frete e líquidos conforme a metodologia existente, comparação até o mesmo dia em cada mês, estoque e contagem de expedições a enviar; verificar filtros e responsividade conforme a seção anterior. Não imprimir etiquetas reais, importar fotos ou alterar anúncios em produção durante a leitura de homologação.
+4. Confirmar fontes de infraestrutura, comparar medições obtidas em leitura, não gravar configuração antes da autorização. O status de cada quota permanece indisponível se faltar evidência válida.
+5. Com autorização específica de publicação, recuperar evidência do baseline operacional confirmado e aplicar o fluxo legado de Smart Deploy conforme AGENTS.md; não fabricar estado, não publicar trailer de candidato diretamente e não alterar ledger, VPS ou banco sem necessidade/autorização. Verificar deployment READY e o alias de produção depois do release.

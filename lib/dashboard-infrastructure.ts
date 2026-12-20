@@ -30,3 +30,12 @@ export function infrastructureStatus(snapshot: InfrastructureSnapshot|null, prov
   const ratio=m.used/m.limit*100;
   return {percent:Math.round(ratio),color:ratio>=90?"red":ratio>=70?"yellow":ratio>=30?"green":"blue",metric:m,stale:false};
 }
+
+/** Keep previously measured metrics when importing a subset; never replace newer data with older data. */
+export function mergeInfrastructureSnapshots(previous:InfrastructureSnapshot, next:InfrastructureSnapshot):InfrastructureSnapshot {
+  const metrics={...previous.metrics};
+  for (const [key,metric] of Object.entries(next.metrics)) {
+    if (!metrics[key] || Date.parse(metric.observedAt)>Date.parse(metrics[key].observedAt)) metrics[key]=metric;
+  }
+  return {version:1,metrics};
+}

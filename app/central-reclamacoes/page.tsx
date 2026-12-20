@@ -4,6 +4,7 @@ import { Sidebar } from "@/app/components/sidebar";
 import { CASE_PAGE_SIZE, caseGroup, caseSaleItems, knownCaseDeadlines, loadCaseList, type CaseFilters } from "@/lib/marketplace-case-list";
 import styles from "./cases.module.css";
 import { cachedCaseList, caseReadScope } from "@/lib/marketplace-case-read-cache";
+import { RefundFinance } from "./refund-finance";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -12,8 +13,19 @@ const labels = { action: "Precisa de ação", ongoing: "Em andamento / aguardand
 function href(filters: CaseFilters, updates: CaseFilters) {
   return `${path}?${new URLSearchParams(Object.entries({ ...filters, ...updates }).filter(([, v]) => Boolean(v)) as [string, string][])}`;
 }
-export default async function CasesPage({ searchParams }: { searchParams?: Promise<CaseFilters> }) {
+export default async function CasesPage({ searchParams }: { searchParams?: Promise<CaseFilters & {finance?:string;from?:string;to?:string;financeAccount?:string}> }) {
   const filtersInput = (await searchParams) ?? {};
+  if (filtersInput.context === "return" && filtersInput.finance === "refunds") {
+    // Authenticate before the service-role query. Independent from the case
+    // cache because financial imports do not change the case cache revision.
+    try { await caseReadScope(); } catch {
+      return <main className="shell"><Sidebar/><section className="main"><p className="form-error" role="alert">Sessão expirada ou consulta indisponível.</p></section></main>;
+    }
+    return <main className="shell"><Sidebar/><section className="main">
+      <div className="topbar"><div><h1>Central de Reclamações e Devoluções</h1></div></div>
+      <RefundFinance input={{from:filtersInput.from,to:filtersInput.to,account:filtersInput.financeAccount}}/>
+    </section></main>;
+  }
   let result: Awaited<ReturnType<typeof loadCaseList>> | undefined;
   let cacheScope = "", cacheRevision = "";
   try { const context = await caseReadScope(); cacheScope = context.scope; cacheRevision = context.revision; result = await cachedCaseList(filtersInput, cacheScope, cacheRevision); } catch { /* Keep failures distinct from an empty list. */ }
@@ -26,6 +38,10 @@ export default async function CasesPage({ searchParams }: { searchParams?: Promi
     <div className="topbar"><div><h1>Central de Reclamações e Devoluções</h1><div className="subtitle">Casos registrados · consulta somente leitura</div></div></div>
     <section className="card form-card">
       <nav className={styles.tabs} aria-label="Contexto dos Casos">{([{key: "claim", label: "Reclamações"}, {key: "return", label: "Devoluções"}] as const).map(context => <Link prefetch={false} key={context.key} href={href(filters, {context: context.key, page: "1"})} className={`${styles.tab} ${filters.context === context.key ? styles.active : ""}`} aria-current={filters.context === context.key ? "page" : undefined}>{context.label}<span>{contextCounts[context.key]}</span></Link>)}</nav>
+      {filters.context === "return" && <nav className={styles.tabs} aria-label="Consultas de devoluções">
+        <Link prefetch={false} href={href(filters,{context:"return"})} className={`${styles.tab} ${styles.active}`} aria-current="page">Casos de devolução</Link>
+        <Link prefetch={false} href={path+"?context=return&finance=refunds"} className={styles.tab}>Conciliação de reembolsos ML</Link>
+      </nav>}
       <nav className={styles.tabs} aria-label="Situação dos Casos">{tabs.map(tab => <Link prefetch={false} key={tab.key} href={href(filters, { tab: tab.key, page: "1" })} className={`${styles.tab} ${filters.tab === tab.key ? styles.active : ""}`} aria-current={filters.tab === tab.key ? "page" : undefined}>{tab.label}<span>{tab.count}</span></Link>)}</nav>
       <form key={JSON.stringify(filters)} action={path} method="get">
         <input type="hidden" name="context" value={filters.context}/>

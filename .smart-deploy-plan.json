@@ -1,20 +1,19 @@
 {
   "schemaVersion": 1,
-  "base": "ced3cede46cb06a1989ba62ed8852d4e6afa3fe5",
+  "base": "4c2b0f62ed836892cc47d8d1e2220dedbf397c1b",
   "files": [
     ".smart-deploy-plan.json",
     "app/vendas/page.tsx",
-    "docs/mercado-livre-shipping-cost-reconciliation.md",
-    "lib/mercado-livre-packages.ts",
-    "lib/mercado-livre-payment-webhook.ts",
-    "lib/mercado-livre-shipping-cost-capture.ts",
-    "lib/mercado-livre-shipping-cost.ts",
-    "lib/sales-data.ts",
-    "scripts/financial-refresh-core.mjs",
-    "scripts/import-financial-refresh.mjs",
-    "scripts/validate-mercado-livre-shipping-cost.ts",
-    "tests/financial-refresh-core.test.mjs",
-    "tests/mercado-livre-shipping-cost.test.ts"
+    "docs/gmud-shopee-finance-v3.md",
+    "lib/inventory.ts",
+    "lib/marketplaces/shopee/client.ts",
+    "lib/shopee-finance.d.mts",
+    "lib/shopee-finance.mjs",
+    "lib/shopee-orders.ts",
+    "scripts/recover-shopee-sales-30d.mjs",
+    "scripts/refresh-shopee-finance.mjs",
+    "scripts/validate-shopee-invoice-values.mjs",
+    "tests/shopee-finance.test.mjs"
   ],
   "dependenciesChanged": false
 }

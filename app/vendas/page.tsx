@@ -1,4 +1,5 @@
 import { confirmedSaleFinance } from "@/lib/mercado-livre-sale-finance";
+import { captureShopeeOrderFinance, shopeeFinanceProjection } from "@/lib/shopee-finance.mjs";
 import { hasSalePaymentContext, linkedSalePaymentFinance, loadAllSalesRows, loadSalePaymentBatches, type LinkedPaymentFinance } from "@/lib/sales-data";
 import { Sidebar } from "../components/sidebar";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -102,7 +103,17 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     const sourceVariations = extractSourceVariations(raw);
     const shipping = extractSaleShipping(raw);
     const paymentFinance = linkedSalePaymentFinance(sale, shipping.logistic?.type ?? shipping.logistic_type, paymentsBySale.get(sale.id) ?? [], shipmentMembers.get(`${raw.marketplace_account_id}:${sale.shipment_id}`));
+    const isShopee = sale.marketplace === "shopee";
+    let shopee = isShopee ? shopeeFinanceProjection(null) : null;
+    if (isShopee) {
+      try {
+        const order = (raw.payload as Record<string, any> | undefined)?.order;
+        shopee = shopeeFinanceProjection(captureShopeeOrderFinance(
+          String(raw.marketplace_account_id || ""), sale.order_id, order, raw.shopee_finance));
+      } catch { /* Legacy/invalid identity never masquerades as confirmed income. */ }
+    }
     const net = paymentFinance?.net ?? (confirmedFinancial ? Number(confirmedFinancial.commercial_net) : null);
+    const shopeeMoney = (value: number | null | undefined) => value == null ? "Não informado" : money(value);
     const shippingHistory = extractShippingHistory(raw);
     const deferred = deferredShipping(sale);
     const labelPrinted = Boolean(raw.marketplace_label_printed_at) && saleShippingAction(sale) === "print_label";
@@ -119,12 +130,13 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
       orderIds: [sale.order_id],
       shipmentIds: sale.shipment_id ? [sale.shipment_id] : [],
       numericTotals: {
-        products: Number(sale.valor_produtos || 0), shipping: Number(sale.valor_frete || 0), fees: Number(sale.valor_taxas || 0),
-        discounts: Number(sale.valor_descontos || 0), net: sale.marketplace === "mercado_livre"
-          ? net ?? 0
-          : Number(sale.valor_liquido || 0)
+        products: shopee ? shopee.products ?? 0 : Number(sale.valor_produtos || 0),
+        shipping: shopee ? shopee.netShipping ?? 0 : Number(sale.valor_frete || 0),
+        fees: shopee ? shopee.fees ?? 0 : Number(sale.valor_taxas || 0),
+        discounts: shopee ? shopee.sellerDiscounts ?? 0 : Number(sale.valor_descontos || 0),
+        net: shopee ? shopee.net ?? 0 : sale.marketplace === "mercado_livre" ? net ?? 0 : Number(sale.valor_liquido || 0)
       },
-      financeConfirmed: sale.marketplace !== "mercado_livre" || net !== null,
+      financeConfirmed: shopee ? shopee.confirmed : sale.marketplace !== "mercado_livre" || net !== null,
       date: dateTime(sale.data_venda || sale.created_at),
       marketplaceCode: sale.marketplace,
       marketplace: marketplaceLabel(sale.marketplace),
@@ -143,7 +155,7 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
           activeReservations: Number(audit.reservas_ativas || 0), expectedAvailable: Number(audit.estoque_disponivel_esperado || 0)
         }))
       },
-      value: money(sale.valor_produtos),
+      value: shopee ? shopeeMoney(shopee.products) : money(sale.valor_produtos),
       status: displayedStatus,
       unpaid: isUnpaidSale(sale),
       shippingOverdue,
@@ -159,6 +171,22 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
         { label: "Status", value: sale.status_original || "Não informado" },
         { label: "Descrição do status", value: displayedStatus },
         ...(labelPrintedAt ? [{ label: "Etiqueta impressa em", value: dateTime(labelPrintedAt.toISOString()) }] : []),
+        ...(shopee ? [
+          { label: "Valor dos produtos (base disponível)", value: shopeeMoney(shopee.products) },
+          { label: "Total pago pelo comprador", value: shopeeMoney(shopee.buyerTotal) },
+          { label: "Frete pago pelo comprador", value: shopeeMoney(shopee.buyerShipping) },
+          { label: "Cobrança logística líquida Shopee", value: shopeeMoney(shopee.signedLogistics) },
+          { label: "Frete líquido do vendedor", value: shopeeMoney(shopee.netShipping) },
+          ...(shopee.shippingRebate === null ? [] : [{ label: "Subsídio de frete Shopee (já incluído na cobrança logística líquida)", value: shopeeMoney(shopee.shippingRebate) }]),
+          ...(shopee.componentDifference === null || shopee.componentDifference === 0 ? [] : [{ label: "Outros componentes não decompostos no resumo (não somar ao líquido)", value: shopeeMoney(shopee.componentDifference) }]),
+          { label: shopee.feeBasis === "net_commission_service" ? "Comissão e serviço líquidos" : shopee.feeBasis === "preview_net_commission_service" ? "Comissão e serviço previstos (escrow)" : "Comissão e serviço nominais", value: shopee.fees === null ? "Não informado" : negativeMoney(shopee.fees) },
+          { label: "Descontos do vendedor", value: shopeeMoney(shopee.sellerDiscounts) },
+          { label: "Valor esperado da NF-e", value: shopeeMoney(shopee.invoiceValue) },
+          { label: "Repasse do escrow", value: shopeeMoney(shopee.released) },
+          ...(shopee.expectedNet === null ? [] : [{ label: "Líquido previsto do vendedor (escrow)", value: shopeeMoney(shopee.expectedNet) }]),
+          { label: "Líquido confirmado na liquidação", value: shopee.confirmed ? shopeeMoney(shopee.net) : "Aguardando conciliação Shopee" },
+          ...(shopee.releaseDate ? [{label: "Liberação no escrow",value: dateTime(shopee.releaseDate)}] : [])
+        ] : [
         { label: "Valor dos produtos", value: money(sale.valor_produtos) },
         { label: "Tarifas", value: negativeMoney(sale.valor_taxas) },
         { label: "Frete", value: money(sale.valor_frete) },
@@ -177,6 +205,7 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
           ...(paymentFinance.logistics === null ? [] : [{ label: paymentFinance.complementaryShippingCost ? "Despesa logística total" : "Despesa logística nos pagamentos", value: negativeMoney(paymentFinance.logistics) }])
         ] : [{ label: sale.marketplace === "mercado_livre" ? confirmedFinancial ? "Líquido comercial (cobranças MP)" : "Líquido comercial" : "Valor líquido", value: sale.marketplace === "mercado_livre" ? confirmedFinancial ? money(Number(confirmedFinancial.commercial_net)) : "Aguardando conciliação" : money(sale.valor_liquido) }]),
         ...(sale.marketplace === "mercado_livre" ? [{ label: "Informação financeira", value: paymentFinance?.complementaryShippingCost ? (paymentFinance.shippingCostConfirmedByStatement ? "Ajuste comercial por envio corroborado pelo extrato. Pagamentos originais preservados; os créditos e débitos individuais permanecem no extrato." : "Custo de envio informado pela API; aguarda confirmação no extrato.") : net !== null ? "Último líquido confirmado no processamento dos pagamentos. Consulte o extrato para conferir as movimentações." : "Aguardando conciliação. Sem líquido confirmado; eventual zero armazenado é apenas técnico." }] : []),
+        ]),
         { label: "Última atualização", value: dateTime(sale.updated_at) }
       ],
       customer,

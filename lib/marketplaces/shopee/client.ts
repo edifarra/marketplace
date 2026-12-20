@@ -116,17 +116,26 @@ export class ShopeeClient {
   }
 
   async getOrderDetails(accessToken: string, shopId: string | number, orderSns: string[]) {
+    // Enable only after both Brazilian shops have accepted the new optional field.
+    const invoiceEnabled = process.env.SHOPEE_INVOICE_VALUES_ENABLED === "1";
     return this.signedRequest<Record<string, unknown>>("/api/v2/order/get_order_detail", {
       accessToken,
       shopId,
       query: {
         order_sn_list: orderSns.join(","),
+        ...(invoiceEnabled ? { request_order_status_pending: "true" } : {}),
         response_optional_fields: [
-          "item_list", "total_amount", "actual_shipping_fee_confirmed",
+          "item_list", "total_amount", "actual_shipping_fee", "actual_shipping_fee_confirmed", "pay_time",
           "package_list", "create_time", "update_time", "buyer_username",
-          "recipient_address"
+          "recipient_address", ...(invoiceEnabled ? ["invoice_values"] : [])
         ].join(",")
       }
+    });
+  }
+
+  async getEscrowDetail(accessToken: string, shopId: string | number, orderSn: string) {
+    return this.signedRequest<Record<string, unknown>>("/api/v2/payment/get_escrow_detail", {
+      accessToken, shopId, query: { order_sn: orderSn }, signal: AbortSignal.timeout(15000)
     });
   }
 

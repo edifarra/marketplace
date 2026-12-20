@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase-admin";
 import { runProductLoadStage } from "@/lib/dashboard-product-load";
 
 export const dynamic = "force-dynamic";
@@ -21,5 +22,5 @@ async function executeProductLoad(request: NextRequest) {
     return NextResponse.json({ error: "Nao autorizado" }, { status: 401 });
   }
 
-  return runProductLoadStage();
+  return runProductLoadStage(supabaseAdmin());
 }

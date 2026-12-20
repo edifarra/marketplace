@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 const path = "/central-reclamacoes";
 const labels = { action: "Precisa de ação", ongoing: "Em andamento / aguardando", closed: "Encerrado", unknown: "Desconhecido / incompleto" };
-function href(filters: CaseFilters, updates: CaseFilters) {
+function href(filters: CaseFilters, updates: CaseFilters & {finance?:string}) {
   return `${path}?${new URLSearchParams(Object.entries({ ...filters, ...updates }).filter(([, v]) => Boolean(v)) as [string, string][])}`;
 }
 export default async function CasesPage({ searchParams }: { searchParams?: Promise<CaseFilters & {finance?:string;from?:string;to?:string;financeAccount?:string}> }) {
@@ -40,7 +40,7 @@ export default async function CasesPage({ searchParams }: { searchParams?: Promi
       <nav className={styles.tabs} aria-label="Contexto dos Casos">{([{key: "claim", label: "Reclamações"}, {key: "return", label: "Devoluções"}] as const).map(context => <Link prefetch={false} key={context.key} href={href(filters, {context: context.key, page: "1"})} className={`${styles.tab} ${filters.context === context.key ? styles.active : ""}`} aria-current={filters.context === context.key ? "page" : undefined}>{context.label}<span>{contextCounts[context.key]}</span></Link>)}</nav>
       {filters.context === "return" && <nav className={styles.tabs} aria-label="Consultas de devoluções">
         <Link prefetch={false} href={href(filters,{context:"return"})} className={`${styles.tab} ${styles.active}`} aria-current="page">Casos de devolução</Link>
-        <Link prefetch={false} href={path+"?context=return&finance=refunds"} className={styles.tab}>Conciliação de reembolsos ML</Link>
+        <Link prefetch={false} href={href(filters,{context:"return",finance:"refunds"})} className={styles.tab}>Conciliação de reembolsos ML</Link>
       </nav>}
       <nav className={styles.tabs} aria-label="Situação dos Casos">{tabs.map(tab => <Link prefetch={false} key={tab.key} href={href(filters, { tab: tab.key, page: "1" })} className={`${styles.tab} ${filters.tab === tab.key ? styles.active : ""}`} aria-current={filters.tab === tab.key ? "page" : undefined}>{tab.label}<span>{tab.count}</span></Link>)}</nav>
       <form key={JSON.stringify(filters)} action={path} method="get">

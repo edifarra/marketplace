@@ -28,7 +28,8 @@ test("force and forged dashboard header cannot authorize the product loading rou
   for (const secret of [undefined, "configured"]) {
     const route = load("app/api/pipeline/products/route.ts", {
       "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
-      "@/lib/dashboard-product-load": { runProductLoadStage: () => { throw new Error("must not run"); } }
+      "@/lib/dashboard-product-load": { runProductLoadStage: () => { throw new Error("must not run"); } },
+      "@/lib/supabase-admin": { supabaseAdmin: () => { throw new Error("must not write"); } }
     }, secret ? { CRON_SECRET: secret } : {});
     const response = await route.GET({ headers: new Headers(), nextUrl: new URL("https://example.test/api/pipeline/products?force=1") });
     assert.equal(response.status, 401);
@@ -56,7 +57,7 @@ function pipelineHarness(failed=0) {
     "@/lib/google-drive":{buildDriveCompletionMessage:()=>failed?"Google Drive concluido com 1 falha(s).":"Concluido",hasGoogleDriveConfig:async()=>true,collectDriveImages:async()=>{calls.push("collect");return result;}},
     "@/lib/google-drive-config":{getGoogleDriveSettings:async()=>({intervalMinutes:60})},
     "@/lib/supabase-admin":{supabaseAdmin:()=>db},
-    "@/lib/dashboard-product-load":{runProductLoadStage:async(id:string)=>{calls.push("import:"+id);return response({ok:true});}},
+    "@/lib/dashboard-product-load":{runProductLoadStage:async(_db:unknown,id:string)=>{calls.push("import:"+id);return response({ok:true});}},
     "@/lib/product-loader":{loadProductsFromDriveImages:async()=>{calls.push("auto-load");}},
     "@/lib/product-sender":{sendPendingProductsToConfiguredTarget:async()=>{calls.push("send");}},
     "@/lib/price-processor":{processPendingProductPrices:async()=>{calls.push("price");}}

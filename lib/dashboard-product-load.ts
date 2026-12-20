@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { loadProductsFromDriveImages } from "@/lib/product-loader";
-import { supabaseAdmin } from "@/lib/supabase-admin";
+import type { supabaseAdmin } from "@/lib/supabase-admin";
 
-export async function runProductLoadStage(importId?: string) {
-  const saveProgress = (progress: Record<string, unknown>) => saveProductProgress(progress, importId);
-  const supabase = supabaseAdmin();
+export async function runProductLoadStage(supabase: ReturnType<typeof supabaseAdmin>, importId?: string) {
+  const saveProgress = (progress: Record<string, unknown>) => saveProductProgress(supabase, progress, importId);
   const run = await supabase
     .from("pipeline_runs")
     .insert({ status: "running", stage: "product_load", started_at: new Date().toISOString() })
@@ -82,8 +81,7 @@ export async function runProductLoadStage(importId?: string) {
   }
 }
 
-async function saveProductProgress(progress: Record<string, unknown>, importId?: string) {
-  const supabase = supabaseAdmin();
+async function saveProductProgress(supabase: ReturnType<typeof supabaseAdmin>, progress: Record<string, unknown>, importId?: string) {
   await supabase.from("settings").upsert({
     key: "PRODUCT_LOAD_PROGRESS",
     value: {

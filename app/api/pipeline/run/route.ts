@@ -119,7 +119,7 @@ async function executePipeline(request: NextRequest) {
     });
     if (importOnly) {
       driveCompleted = true;
-      return await runProductLoadStage(importId);
+      return await runProductLoadStage(supabase, importId);
     }
     return NextResponse.json({
       ok: true,

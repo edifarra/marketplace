@@ -1,3 +1,4 @@
+import { captureShopeeOrderFinance, shopeeFinanceProjection } from "./shopee-finance.mjs";
 type Row = Record<string, any>;
 // Decimal cents: monetary fields remain null when absent or not representable.
 export function financialCents(value: unknown): number | null {
@@ -130,8 +131,20 @@ export function approvedOrderShipping(payments: Row[]): number {
   return cents / 100;
 }
 
-// A pending ML sale makes the aggregate unavailable, rather than a false total.
-// Other marketplaces retain the existing dashboard calculation.
+// Reuse the same account-scoped financial observation as the sales page.
+// Never treat the stored legacy buyer total or a technical zero as income.
+export function observedShopeeSaleFinance(sale: Row) {
+  const raw = sale.raw_data;
+  try {
+    if (sale.marketplace !== 'shopee' || !raw?.marketplace_account_id || !sale.order_id || !raw.shopee_finance) return null;
+    return shopeeFinanceProjection(captureShopeeOrderFinance(
+      String(raw.marketplace_account_id), String(sale.order_id), raw.payload?.order, raw.shopee_finance
+    ));
+  } catch { return null; }
+}
+
+// A missing financial observation makes the aggregate unavailable, rather
+// than a false total. Shopee can use official paid-order forecasts until release.
 export function saleNetTotal(sales: Row[]): number | null {
   let total = 0;
   for (const sale of sales) {
@@ -139,6 +152,11 @@ export function saleNetTotal(sales: Row[]): number | null {
       const capture = confirmedSaleFinance(sale.raw_data?.financial_capture);
       if (!capture) return null;
       total += Number(capture.commercial_net);
+    } else if (sale.marketplace === 'shopee') {
+      const observation = observedShopeeSaleFinance(sale);
+      const net = observation?.net ?? observation?.expectedNet;
+      if (net == null) return null;
+      total += net;
     } else {
       total += Number(sale.valor_produtos || 0) - Number(sale.valor_taxas || 0)
         - Number(sale.valor_descontos || 0) - Number(sale.valor_frete || 0);

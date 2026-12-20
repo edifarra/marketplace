@@ -1,4 +1,4 @@
-import { saleNetTotal } from "@/lib/mercado-livre-sale-finance";
+import { saleNetTotal, observedShopeeSaleFinance } from "@/lib/mercado-livre-sale-finance";
 import { PipelineProgressButton } from "./components/pipeline-progress-button";
 import { ProductLoadButton } from "./components/product-load-button";
 import { Sidebar } from "./components/sidebar";
@@ -79,13 +79,13 @@ export default async function HomePage() {
           <Metric label="Vendas para enviar hoje" value={String(salesMetrics.toShipToday)} />
           <Metric label="Vendas desta semana" value={String(salesMetrics.currentWeek)} />
           <MetricWithTrend label="Vendas do mês" value={String(salesMetrics.currentMonthCount)} trend={salesMetrics.monthCountTrend} previousMonthTotal={String(salesMetrics.previousFullMonthCount)} />
-          <Metric label="Valor total líquido do dia" value={formatCurrency(salesMetrics.currentDayNetValue)} helper={[
+          <Metric label="Valor líquido do dia (previsto/confirmado)" value={formatCurrency(salesMetrics.currentDayNetValue)} helper={[
             `Valor total das taxas: ${formatCurrency(salesMetrics.currentDayFees)}`,
             `Valor total do frete: ${formatCurrency(salesMetrics.currentDayFreight)}`,
             `Valor bruto das vendas do dia: ${formatCurrency(salesMetrics.currentDayGrossValue)}`
           ]} />
           <MetricWithTrend label="Valor total das vendas do mês" value={formatCurrency(salesMetrics.currentMonthValue)} trend={salesMetrics.monthValueTrend} previousMonthTotal={formatCurrency(salesMetrics.previousFullMonthValue)} />
-          <MetricWithTrend label="Valor líquido a receber" value={formatCurrency(salesMetrics.currentMonthNetValue)} trend={salesMetrics.monthNetTrend} previousMonthTotal={formatCurrency(salesMetrics.previousFullMonthNetValue)} />
+          <MetricWithTrend label="Valor líquido das vendas (previsto/confirmado)" value={formatCurrency(salesMetrics.currentMonthNetValue)} trend={salesMetrics.monthNetTrend} previousMonthTotal={formatCurrency(salesMetrics.previousFullMonthNetValue)} />
           <MetricWithTrend label="Valor a pagar de frete do mês" value={formatCurrency(salesMetrics.currentMonthFreight)} trend={salesMetrics.monthFreightTrend} previousMonthTotal={formatCurrency(salesMetrics.previousFullMonthFreight)} />
         </section>
 
@@ -210,6 +210,7 @@ async function getDashboardProductCounts(supabase: ReturnType<typeof supabaseAdm
 }
 
 type DashboardSale = {
+  order_id: string;
   marketplace: string;
   status_original: string | null;
   valor_produtos: number | string | null;
@@ -226,7 +227,7 @@ type DashboardSale = {
 async function getDashboardSalesMetrics(supabase: ReturnType<typeof supabaseAdmin>) {
   const { data } = await supabase
     .from("venda")
-    .select("marketplace,status_original,valor_produtos,valor_frete,valor_taxas,valor_descontos,valor_liquido,data_venda,created_at,updated_at,raw_data")
+    .select("order_id,marketplace,status_original,valor_produtos,valor_frete,valor_taxas,valor_descontos,valor_liquido,data_venda,created_at,updated_at,raw_data")
     .throwOnError();
   const sales = ((data || []) as DashboardSale[]).filter(isEffectiveSale);
   const now = new Date();
@@ -371,7 +372,18 @@ function sumSales(sales: DashboardSale[]) {
 }
 
 function sumSaleField(sales: DashboardSale[], field: "valor_frete" | "valor_taxas" | "valor_liquido") {
-  return sales.reduce((total, sale) => total + Number(sale[field] || 0), 0);
+  let total = 0;
+  for (const sale of sales) {
+    if (sale.marketplace === "shopee") {
+      const p = observedShopeeSaleFinance(sale);
+      // The Shopee column is signed income; the dashboard freight card is cost.
+      const v = field === "valor_frete" ? (p?.netShipping == null ? null : -p.netShipping)
+        : field === "valor_taxas" ? p?.fees : p?.net;
+      if (v == null) return null;
+      total += v;
+    } else total += Number(sale[field] || 0);
+  }
+  return total;
 }
 
 function sumNetSales(sales: DashboardSale[]): number | null {

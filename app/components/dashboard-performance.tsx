@@ -1,5 +1,6 @@
 import type { dashboardMetrics, dashboardStock, MonthPoint, StorePoint } from "@/lib/dashboard-metrics";
 
+import { DashboardDispatchRefresh } from "./dashboard-dispatch-refresh";
 type Sales = ReturnType<typeof dashboardMetrics>;
 const qty=(v:number|null)=>v===null?"—":v.toLocaleString("pt-BR");
 const money=(v:number|null)=>v===null?"—":v.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
@@ -14,8 +15,8 @@ function BarChart({history,day,kind}:{history:MonthPoint[];day:number;kind:"coun
   return <figure className="dashboard-chart">
     <figcaption><strong>{kind==="count"?"Evolução em quantidade":"Evolução em valor (R$)"}</strong><span className="dashboard-line-key">Até dia {day}</span></figcaption>
     <svg viewBox="0 0 320 177" role="img" aria-label={`${kind==="count"?"Quantidade":"Valor"} por mês e comparação até o dia ${day}`}>
-      {history.map((p,i)=>{const value=p[kind];return <g key={p.year+"-"+p.month}><title>{p.month}/{p.year} — {format(value)}; até dia {day}: {format(p.comparable[kind])}</title>
-        {value!==null&&value>0&&<rect x={x(i)-24} y={y(value)} width="48" height={141-y(value)} rx={Math.min(12,(141-y(value))/2)} fill={i===2?"#165dff":"#B4CDFC"}/>}
+      {history.map((p,i)=>{const value=p[kind];return <g key={p.year+"-"+p.month}><title>{`${p.month}/${p.year} — ${format(value)}; até dia ${day}: ${format(p.comparable[kind])}`}</title>
+        {value!==null&&value>0&&<rect x={x(i)-24} y={y(value)} width="48" height={141-y(value)} rx={Math.min(9,(141-y(value))/2)} fill={i===2?"#165dff":"#B4CDFC"}/>}
         <text x={x(i)} y={value===null?130:y(value)-8} className="dashboard-bar-value" textAnchor="middle">{format(value)}</text>
         <text x={x(i)} y="164" className="dashboard-chart-month" textAnchor="middle">{p.month}</text></g>})}
       {history.slice(1).map((p,i)=>{const v=p.comparable[kind],prev=history[i].comparable[kind];return v!==null&&prev!==null?<line key={i} x1={x(i)} y1={y(prev)} x2={x(i+1)} y2={y(v)} stroke="#E58A27" strokeWidth="2.5" strokeLinecap="round"/>:null;})}
@@ -31,35 +32,55 @@ function Donut({stores,kind}:{stores:StorePoint[];kind:"count"|"gross"}){
   return <figure className="dashboard-donut">
     <figcaption>{kind==="count"?"Quantidade por loja":"Valor bruto por loja (R$)"}</figcaption>
     <svg viewBox="0 0 240 214" className="dashboard-donut-svg" role="img" aria-label={kind==="count"?"Quantidade mensal por loja":"Valor bruto mensal por loja"}>
-      <circle cx="120" cy="103" r="76" fill="none" stroke="#EDF1F6" strokeWidth="35"/>
+      <circle cx="120" cy="103" r="76" fill="none" stroke="#EDF1F6" strokeWidth="31"/>
       {complete&&total!==null&&total>0&&stores.map(s=>{const val=s[kind]??0,portion=val/total*100,start=offset;offset+=portion;if(portion<=0)return null;const gap=Math.min(.75,portion/3);const angle=(start+portion/2)*Math.PI/50-Math.PI/2;
-        return <g key={s.name}><title>{s.name}: {kind==="gross"?money(val):qty(val)}</title><circle cx="120" cy="103" r="76" fill="none" stroke={s.color} strokeWidth="35" pathLength="100" strokeDasharray={`${portion-gap} ${100-portion+gap}`} strokeDashoffset={-start-gap/2} transform="rotate(-90 120 103)"/>{portion>=8&&<text x={120+76*Math.cos(angle)} y={103+76*Math.sin(angle)} textAnchor="middle" dominantBaseline="central" fontSize="11" fontWeight="800" fill={s.ink}>{format(val).replace(" mil","")}</text>}</g>;})}
+        return <g key={s.name}><title>{`${s.name}: ${kind==="gross"?money(val):qty(val)}`}</title><circle cx="120" cy="103" r="76" fill="none" stroke={s.color} strokeWidth="31" pathLength="100" strokeDasharray={`${portion-gap} ${100-portion+gap}`} strokeDashoffset={-start-gap/2} transform="rotate(-90 120 103)"/>{portion>=8&&<text x={120+76*Math.cos(angle)} y={103+76*Math.sin(angle)} textAnchor="middle" dominantBaseline="central" fontSize="13" fontWeight="800" fill={s.ink}>{format(val).replace(" mil","")}</text>}</g>;})}
       <text x="120" y="102" textAnchor="middle" className="dashboard-donut-total">{total===null?"—":format(total)}</text>
       <text x="120" y="119" textAnchor="middle" className="dashboard-chart-month">{kind==="count"?"vendas":"valor bruto"}</text>
     </svg>
-    {!complete&&<div className="dashboard-muted">Aguardando conciliação</div>}
+    {!complete&&<div className="dashboard-muted">Valor bruto incompleto</div>}
   </figure>;
+}
+function KpiRow({label,value,children,primary=false}:{label:string;value:string;children?:React.ReactNode;primary?:boolean}){
+  return <div className={`dashboard-kpi-line${primary?" dashboard-kpi-dispatch":""}`}>
+    <div className="dashboard-kpi-main"><span className="dashboard-kpi-label">{label}</span><strong className="dashboard-kpi-value">{value}</strong></div>
+    {children}
+  </div>;
 }
 export function DashboardPerformance({sales}:{sales:Sales}){
   const previous=sales.previous.month.toLowerCase();
-  return <section className="card dashboard-performance" aria-label="Resumo de vendas">
+  const dispatchLabel=`A despachar · ${sales.dispatch.label}`;
+  return <section className="card dashboard-performance dashboard-performance-v2" aria-label="Resumo de vendas">
+    <DashboardDispatchRefresh nextTransitionAt={sales.dispatch.nextTransitionAt}/>
     <div className="dashboard-columns">
       <div className="dashboard-column">
         <h2>Quantidades</h2>
-        <div className="dashboard-kpi-day"><div className="dashboard-muted">Vendas do dia</div><div className="dashboard-number">{qty(sales.day.count)}</div>
-          <div className="dashboard-pending">A enviar <strong className={sales.pendingLabelCount>0?"dashboard-pending-active":""}>{qty(sales.pendingLabelCount)}</strong></div>
-          <div className="dashboard-breakdown">Mercado Livre <b>{qty(sales.todayMl.count)}</b><span>·</span>Shopee <b>{qty(sales.todaySp.count)}</b></div></div>
-        <div className="dashboard-kpi-month"><div className="dashboard-muted">Vendas do mês</div><div className="dashboard-number-row"><div className="dashboard-number">{qty(sales.month.count)}</div><Trend value={sales.countTrend} day={sales.comparisonDay}/></div><div className="dashboard-muted">Mês anterior ({previous}): <b>{qty(sales.previous.count)}</b></div></div>
-        <BarChart history={sales.history} day={sales.comparisonDay} kind="count"/>
-        <Donut stores={sales.stores} kind="count"/>
+        <div className="dashboard-kpi-grid">
+          <KpiRow label={dispatchLabel} value={qty(sales.dispatch.total.count)} primary>
+            <div className="dashboard-breakdown"><span>Mercado Livre <b>{qty(sales.dispatch.ml.count)}</b></span><span>·</span><span>Shopee <b>{qty(sales.dispatch.sp.count)}</b></span></div>
+          </KpiRow>
+          <KpiRow label="Vendas do dia" value={qty(sales.day.count)}/>
+          <KpiRow label="Vendas do mês" value={qty(sales.month.count)}>
+            <div className="dashboard-kpi-context"><span>Mês anterior ({previous}): <b>{qty(sales.previous.count)}</b></span><Trend value={sales.countTrend} day={sales.comparisonDay}/></div>
+          </KpiRow>
+        </div>
+        <div className="dashboard-chart-pair"><BarChart history={sales.history} day={sales.comparisonDay} kind="count"/><Donut stores={sales.stores} kind="count"/></div>
       </div>
       <div className="dashboard-column">
         <h2>Valores</h2>
-        <div className="dashboard-kpi-day"><div className="dashboard-muted">Vendas do dia</div><div className="dashboard-number">{money(sales.day.gross)}</div>
-          <div className="dashboard-breakdown">Mercado Livre <b>{money(sales.todayMl.gross)}</b><span>·</span>Shopee <b>{money(sales.todaySp.gross)}</b></div></div>
-        <div className="dashboard-kpi-month"><div className="dashboard-muted">Vendas do mês</div><div className="dashboard-number-row"><div className="dashboard-number">{money(sales.month.gross)}</div><Trend value={sales.grossTrend} day={sales.comparisonDay}/></div><div className="dashboard-muted">Total líquido: <b>{sales.net===null?"Aguardando conciliação":money(sales.net)}</b></div><div className="dashboard-muted">Mês anterior ({previous}): <b>{money(sales.previous.gross)}</b></div></div>
-        <BarChart history={sales.history} day={sales.comparisonDay} kind="gross"/>
-        <Donut stores={sales.stores} kind="gross"/>
+        <div className="dashboard-kpi-grid">
+          <KpiRow label={dispatchLabel} value={money(sales.dispatch.total.gross)} primary>
+            <div className="dashboard-breakdown"><span>Mercado Livre <b>{money(sales.dispatch.ml.gross)}</b></span><span>·</span><span>Shopee <b>{money(sales.dispatch.sp.gross)}</b></span></div>
+          </KpiRow>
+          <KpiRow label="Vendas do dia" value={money(sales.day.gross)}/>
+          <KpiRow label="Vendas do mês" value={money(sales.month.gross)}>
+            <div className="dashboard-kpi-context"><span>Mês anterior ({previous}): <b>{money(sales.previous.gross)}</b></span><Trend value={sales.grossTrend} day={sales.comparisonDay}/></div>
+            <div className="dashboard-net-line"><span>{sales.netMissing?"Líquido apurado (parcial)":"Total líquido"}</span><strong>{money(sales.netObserved)}</strong></div>
+            {(sales.netMissing>0||sales.netForecasts>0)&&<div className="dashboard-net-detail">{[sales.netMissing>0?`${sales.netMissing} sem líquido comprovado`:null,sales.netForecasts>0?`${sales.netForecasts} com previsão oficial`:null].filter(Boolean).join(" · ")}</div>}
+            {sales.grossOrderFallbacks>0&&<div className="dashboard-net-detail">Bruto de {sales.grossOrderFallbacks} pedidos pela base comercial do pedido</div>}
+          </KpiRow>
+        </div>
+        <div className="dashboard-chart-pair"><BarChart history={sales.history} day={sales.comparisonDay} kind="gross"/><Donut stores={sales.stores} kind="gross"/></div>
       </div>
     </div>
     <div className="dashboard-store-legend">{sales.stores.map(store=><span key={store.name}><i style={{background:store.color}}/>{store.name}</span>)}</div>

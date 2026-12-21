@@ -1,10 +1,13 @@
 import { financialCents, observedShopeeSaleFinance, saleNetTotal } from "./mercado-livre-sale-finance";
 import { deferredShipping, extractSaleShipping, saleLabelPrintedAt, saleShippingAction } from "./sales-fulfillment";
+import { dashboardDispatchCalendar, dispatchEligible } from "./dashboard-dispatch";
+import type { DashboardFinance } from "./dashboard-finance";
 
 export type DashboardSale = {
   id: string; marketplace: string; order_id: string; status_original: string | null;
   valor_produtos: number | string | null; data_venda: string | null; created_at: string;
   shipment_id?: string | null; raw_data: Record<string, unknown> | null;
+  finance?: DashboardFinance;
 };
 export type DashboardAccount = { id: string; marketplace: string; nickname?: string | null; name?: string | null };
 export type Totals = { count: number; gross: number | null };
@@ -21,7 +24,16 @@ const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "
 const key = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 export function isDashboardSale(sale: DashboardSale) {
-  return ["mercado_livre", "shopee"].includes(sale.marketplace) && !/(^pending$|payment_required|payment_in_process|unpaid|nao_paga|aguardando.*pagamento|cancel|refund|reembols|not_delivered)/i.test(String(sale.status_original || ""));
+  const status=String(sale.status_original||"").toLowerCase();
+  const raw=sale.raw_data as Record<string,any>|null;
+  const order=raw?.payload?.order;
+  if(!["mercado_livre","shopee"].includes(sale.marketplace)||/(payment_required|payment_in_process|unpaid|nao_paga|aguardando.*pagamento|cancel|refund|reembols|not_delivered|to_return)/i.test(status))return false;
+  if(sale.marketplace==="mercado_livre"){
+    if(/cancel|refund|payment_required|payment_in_process|unpaid/i.test(String(order?.status||"")))return false;
+    // A paid order may be in logistics buffering (shipment status pending).
+    return status!=="pending"||order?.status==="paid";
+  }
+  return status!=="pending"&&!/cancel|refund|unpaid|to_return/i.test(String(order?.order_status||""));
 }
 function parts(now: Date) {
   const p = new Intl.DateTimeFormat("en-US", {timeZone:"America/Sao_Paulo",year:"numeric",month:"numeric",day:"numeric"}).formatToParts(now);
@@ -40,6 +52,7 @@ export function dashboardPeriods(now: Date) {
   return { periods, today: {start:brt(p.year,p.month,p.day), end:brt(p.year,p.month,p.day+1)}, day:p.day };
 }
 function grossCents(sale: DashboardSale) {
+  if(sale.finance)return financialCents(sale.finance.gross);
   // Shopee's legacy buyer total and technical zero are not a proven product amount.
   return financialCents(sale.marketplace === "shopee" ? observedShopeeSaleFinance(sale)?.products : sale.valor_produtos);
 }
@@ -90,7 +103,17 @@ export function dashboardMetrics(rows: DashboardSale[], accounts: DashboardAccou
   const stores: StorePoint[]=STORES.map(s=>({name:s.name,color:s.color,ink:s.ink,...totals(storeBuckets.get(s.key)??[])}));
   const unknown=storeBuckets.get("UNKNOWN");
   if(unknown?.length) stores.push({name:"Não identificada",color:"#98A2B3",ink:"#17202A",...totals(unknown)});
-  return { day:totals(day), todayMl:totals(day.filter(s=>s.marketplace==="mercado_livre")), todaySp:totals(day.filter(s=>s.marketplace==="shopee")), pendingLabelCount:pendingLabelCount(pending,now), month:currentTotals, previous:prev, countTrend:comparePeriod(currentTotals.count,prev.comparable.count), grossTrend:comparePeriod(currentTotals.gross,prev.comparable.gross), net: saleNetTotal(monthSales), history, stores, comparisonDay:calendar.day };
+  const dispatchCalendar=dashboardDispatchCalendar(now);
+  // Count commercial orders and sum exactly those orders; a package with
+  // multiple orders does not silently change the unit used by the sales KPI.
+  const open=[...new Map(pending.filter(s=>isDashboardSale(s)&&dispatchEligible(s,dispatchCalendar,now)).map(s=>[s.id,s])).values()];
+  const dispatch={...dispatchCalendar,total:totals(open),ml:totals(open.filter(s=>s.marketplace==="mercado_livre")),sp:totals(open.filter(s=>s.marketplace==="shopee"))};
+  let netCents=0, netMissing=0, netForecasts=0;
+  for(const sale of monthSales){
+    const net=financialCents(sale.finance?sale.finance.net:saleNetTotal([sale]));
+    if(net===null)netMissing++;else {netCents+=net;if(sale.finance?.forecast)netForecasts++;}
+  }
+  return { day:totals(day), todayMl:totals(day.filter(s=>s.marketplace==="mercado_livre")), todaySp:totals(day.filter(s=>s.marketplace==="shopee")), dispatch, pendingLabelCount:pendingLabelCount(pending,now), month:currentTotals, previous:prev, countTrend:comparePeriod(currentTotals.count,prev.comparable.count), grossTrend:comparePeriod(currentTotals.gross,prev.comparable.gross), net:netMissing?null:netCents/100, netObserved:netMissing===monthSales.length&&monthSales.length?null:netCents/100, netMissing, netForecasts, grossOrderFallbacks:monthSales.filter(s=>s.finance?.grossBasis==="order").length, history, stores, comparisonDay:calendar.day };
 }
 export function dashboardStock(rows: {stock: number | null; status?: string}[], pendingStatuses: readonly string[]) {
   let active=0, units=0, zeroStock=0, eligible=0;

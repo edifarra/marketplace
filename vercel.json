@@ -13,10 +13,6 @@
       "schedule": "30 5 * * *"
     },
     {
-      "path": "/api/retention/cleanup",
-      "schedule": "45 5 * * *"
-    },
-    {
       "path": "/api/prices/process?limit=5",
       "schedule": "0 6 * * *"
     }

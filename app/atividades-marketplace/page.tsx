@@ -13,15 +13,19 @@ export default async function ActivitiesPage({ searchParams }: { searchParams?: 
   const page = Math.max(1, Number(urlParams?.page || 1));
   const filters: Filters = { store: String(urlParams?.store || ""), order: String(urlParams?.order || "").trim(), type: String(urlParams?.type || "") };
   const db = supabaseAdmin();
-  const retentionCutoff = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
-  const [activityResult, accountResult] = await Promise.all([
+  const retentionCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const [activityResult, pendingResult, accountResult] = await Promise.all([
     db.from("marketplace_activities")
       .select("id,marketplace,event_type,order_id,description,status,item_count,received_at,attempt_count,next_attempt_at,processing_error,raw_payload,venda(raw_data)")
-      .gte("received_at", retentionCutoff).order("received_at", { ascending: false }).limit(5000),
+      .is("retention_compacted_at", null).eq("status", "processed").or(`received_at.gte.${retentionCutoff},processed_at.gte.${retentionCutoff}`).order("received_at", { ascending: false }).limit(5000),
+    db.from("marketplace_activities")
+      .select("id,marketplace,event_type,order_id,description,status,item_count,received_at,attempt_count,next_attempt_at,processing_error,raw_payload,venda(raw_data)")
+      .neq("status", "processed").order("received_at", { ascending: false }).limit(5000),
     db.from("config_marketplace_accounts").select("id,name,nickname,marketplace,seller_id,account_id,shop_id").order("name")
   ]);
   const accounts = accountResult.data || [];
-  const allRows = (activityResult.data || []).map((row) => ({ ...row, resolvedAccountId: resolveActivityAccount(row, accounts) }));
+  const uniqueRows = new Map([...(activityResult.data || []), ...(pendingResult.data || [])].map(row => [row.id, row]));
+  const allRows = [...uniqueRows.values()].sort((a,b) => String(b.received_at).localeCompare(String(a.received_at))).map((row) => ({ ...row, resolvedAccountId: resolveActivityAccount(row, accounts) }));
   const filtered = allRows
     .filter((row) => !filters.store || row.resolvedAccountId === filters.store)
     .filter((row) => !filters.order || String(row.order_id || "").toLocaleUpperCase("pt-BR").includes(filters.order.toLocaleUpperCase("pt-BR")))
@@ -37,8 +41,8 @@ export default async function ActivitiesPage({ searchParams }: { searchParams?: 
   }])).values()].sort((left, right) => left.label.localeCompare(right.label, "pt-BR"));
 
   return <main className="shell"><Sidebar /><section className="main">
-    <div className="topbar"><div><h1>Atividades Marketplace</h1><div className="subtitle">Eventos recebidos e processados, organizados por assunto. Histórico mantido por 60 dias.</div></div></div>
-    {(activityResult.error || accountResult.error) && <div className="form-error">{activityResult.error?.message || accountResult.error?.message}</div>}
+    <div className="topbar"><div><h1>Atividades Marketplace</h1><div className="subtitle">Eventos recebidos e processados, organizados por assunto. Histórico operacional de 7 dias; pendências e erros preservados.</div></div></div>
+    {(activityResult.error || pendingResult.error || accountResult.error) && <div className="form-error">{activityResult.error?.message || pendingResult.error?.message || accountResult.error?.message}</div>}
     <section className="card form-card"><form action="/atividades-marketplace" method="get">
       <div className="table-toolbar"><div><h2>Filtros</h2><div className="muted">Localize atividades por loja, pedido ou tipo.</div></div><div className="row-actions"><button className="secondary" type="submit">Aplicar</button><a className="secondary link-button" href="/atividades-marketplace">Limpar filtros</a></div></div>
       <div className="form-grid">

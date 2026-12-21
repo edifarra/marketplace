@@ -114,7 +114,7 @@ test("as duas views public conhecidas ja estao cobertas pelos lotes anteriores",
 test("consumidores do lote 4 usam o cliente administrativo", () => {
   for (const relativePath of [
     "app/api/pipeline/run/route.ts", "app/api/pipeline/products/route.ts",
-    "app/api/retention/cleanup/route.ts", "app/api/google/oauth/callback/route.ts",
+    "app/api/google/oauth/callback/route.ts",
     "app/logs/page.tsx", "app/page.tsx", "lib/google-drive-config.ts",
     "lib/marketplace-account-logs.ts", "lib/migration-stock.ts", "lib/price-evaluation.ts",
     "lib/product-point-sync.ts", "lib/products.ts", "lib/synchronization-logs.ts",
@@ -124,4 +124,11 @@ test("consumidores do lote 4 usam o cliente administrativo", () => {
     assert.match(source, /supabaseAdmin\s*\(/, relativePath);
     assert.doesNotMatch(source, /NEXT_PUBLIC_SUPABASE_ANON_KEY/, relativePath);
   }
+});
+
+// A rota legada tornou-se um no-op autenticado, portanto não precisa de service_role.
+test("retencao legada nao acessa o banco nem exclui dados", () => {
+  const source = fs.readFileSync(path.join(root, "app/api/retention/cleanup/route.ts"), "utf8");
+  assert.match(source, /CRON_SECRET/);
+  assert.doesNotMatch(source, /supabaseAdmin|\.delete\s*\(/);
 });

@@ -5,7 +5,7 @@ import { LogGrid, type LogGridRow } from "./log-grid";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const fetchCache = "force-no-store";
-const LOG_RETENTION_DAYS = 60;
+const LOG_RETENTION_DAYS = 7;
 
 type PipelineRun = {
   id: string;
@@ -46,7 +46,7 @@ export default async function LogsPage() {
         <div className="topbar">
           <div>
             <h1>Logs</h1>
-            <div className="subtitle">Histórico das sincronizações e dos processos do sistema, mantido por 60 dias.</div>
+            <div className="subtitle">Histórico das sincronizações e dos processos do sistema, mantido por 7 dias; falhas preservadas.</div>
           </div>
         </div>
 
@@ -73,7 +73,7 @@ async function getAllPipelineRuns() {
       .from("pipeline_runs")
       .select("id,status,stage,metrics,error_message,started_at,finished_at,created_at")
       .in("stage", ["product_load", "drive_collect"])
-      .gte("created_at", cutoff)
+      .or(`created_at.gte.${cutoff},finished_at.gte.${cutoff},status.neq.done`)
       .order("created_at", { ascending: false })
       .range(from, from + pageSize - 1)
       .throwOnError();
@@ -92,7 +92,7 @@ async function getAllPipelineLogs() {
     const { data } = await supabaseAdmin()
       .from("pipeline_logs")
       .select("id,message,payload,created_at")
-      .gte("created_at", cutoff)
+      .or(`created_at.gte.${cutoff},level.in.(warn,error)`)
       .order("created_at", { ascending: false })
       .range(from, from + pageSize - 1)
       .throwOnError();

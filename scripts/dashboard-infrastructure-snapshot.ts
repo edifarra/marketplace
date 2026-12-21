@@ -7,7 +7,7 @@ import { readFileSync, statfsSync } from "node:fs";
 import { cpus, hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { INFRASTRUCTURE_SETTING, mergeInfrastructureSnapshots, parseInfrastructureSnapshot, type InfrastructureSnapshot } from "../lib/dashboard-infrastructure";
-import { CLOUDINARY_USAGE_KEYS, collectCloudinaryCredits, resolveCloudinaryUsageAccounts } from "../lib/dashboard-infrastructure-collectors";
+import { CLOUDINARY_USAGE_KEYS, collectCloudinaryCredits, resolveCloudinaryUsageAccount } from "../lib/dashboard-infrastructure-collectors";
 import { supabaseAdmin } from "../lib/supabase-admin";
 
 async function measureVps(snapshot:InfrastructureSnapshot){
@@ -43,7 +43,7 @@ async function main(){
   if(flags.has("--cloudinary")){
     const {data,error}=await supabaseAdmin().from("settings").select("key,value").in("key",CLOUDINARY_USAGE_KEYS);
     if(error)throw new Error("Não foi possível ler a configuração Cloudinary.");
-    snapshot.metrics["Cloudinary.CRD"]=await collectCloudinaryCredits(resolveCloudinaryUsageAccounts(new Map((data??[]).map(row=>[row.key,row.value])),process.env));
+    snapshot.metrics["Cloudinary.CRD"]=await collectCloudinaryCredits(resolveCloudinaryUsageAccount(new Map((data??[]).map(row=>[row.key,row.value])),process.env));
   }
   const validated=parseInfrastructureSnapshot(snapshot);if(!validated)throw new Error("Medição inválida.");
   console.log(JSON.stringify(validated,null,2));

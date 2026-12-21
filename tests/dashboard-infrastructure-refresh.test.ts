@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { infrastructureRefreshDue,infrastructureStatus,infrastructureLastUpdate,infrastructurePublicSnapshot,INFRASTRUCTURE_REFRESH_MS,type InfrastructureSnapshot } from "../lib/dashboard-infrastructure";
+import { infrastructureRefreshDue,infrastructureStatus,infrastructureLastUpdate,infrastructurePublicSnapshot,INFRASTRUCTURE_REFRESH_MS,INFRASTRUCTURE_COLLECTOR_VERSION,parseInfrastructureSnapshot,mergeInfrastructureSnapshots,type InfrastructureSnapshot } from "../lib/dashboard-infrastructure";
 import { refreshInfrastructure,type InfrastructureRow,type InfrastructureRefreshIO } from "../lib/dashboard-infrastructure-refresh";
 
 const base=new Date("2026-12-20T20:00:00Z");
@@ -60,16 +60,39 @@ test("expired billing periods remain unknown even with recent observations",()=>
 
 test("a completed empty legacy snapshot gets one recovery attempt after the collector fix",async()=>{
   const store=storage();let calls=0;
-  const previous:InfrastructureSnapshot={version:1,metrics:{},attemptedAt:base.toISOString(),completedAt:base.toISOString()};
+  const previous:InfrastructureSnapshot={version:1,collectorVersion:2,metrics:{},attemptedAt:base.toISOString(),completedAt:base.toISOString()};
   await store.compareAndSet(null,previous);
   const now=new Date(+base+60_000);
   const io={...store,now:()=>now,collect:async()=>{calls++;return {metrics:{},providers:{Supabase:"not_configured" as const,Cloudinary:"unavailable" as const}};}};
   assert.equal(infrastructureRefreshDue(previous,now),true);
   const result=await refreshInfrastructure(io);
   assert.equal(calls,1);
-  assert.equal(result.collectorVersion,2);
+  assert.equal(result.collectorVersion,INFRASTRUCTURE_COLLECTOR_VERSION);
   assert.deepEqual(result.providers,{Supabase:"not_configured",Cloudinary:"unavailable"});
   await refreshInfrastructure(io);
   assert.equal(calls,1);
   assert.equal(infrastructureRefreshDue({...previous,metrics:{"Supabase.DB":metric(base)}},now),false);
+});
+
+test("safe diagnostics survive CAS and the public snapshot without raw provider error bodies",async()=>{
+ const store=storage();
+ const result=await refreshInfrastructure({...store,now:()=>base,collect:async()=>({metrics:{},checks:{"Cloudinary.principal":"unauthorized"}})});
+ assert.deepEqual(infrastructurePublicSnapshot(result)?.checks,{"Cloudinary.principal":"unauthorized"});
+});
+
+
+test("legacy reserve or aggregate credits are hidden without dropping other metrics; the four-hour interval is preserved",()=>{
+ const db=metric(base,48);
+ const principal={...metric(base,30),unit:"créditos",scope:"Cloudinary principal"};
+ for(const scope of ["Cloudinary reserva","Cloudinary reserva (maior utilização entre contas)","Cloudinary principal (maior utilização entre contas)"]){
+  const legacy={version:1 as const,collectorVersion:3,attemptedAt:base.toISOString(),completedAt:base.toISOString(),metrics:{"Cloudinary.CRD":{...principal,scope},"Supabase.DB":db},checks:{"Cloudinary.reserva":"ok"}};
+  assert.equal(infrastructureStatus(legacy as InfrastructureSnapshot,"Cloudinary","CRD",base).percent,null);
+  const parsed=parseInfrastructureSnapshot(legacy)!;
+  assert.deepEqual(parsed.metrics,{"Supabase.DB":db});
+  assert.deepEqual(parsed.checks,{});
+  assert.equal(infrastructureRefreshDue(parsed,new Date(+base+60_000)),false);
+  const merged=mergeInfrastructureSnapshots(parsed,{version:1,metrics:{"Cloudinary.CRD":principal}});
+  assert.equal(infrastructureStatus(merged,"Cloudinary","CRD",base).percent,30);
+ }
+ assert.equal(infrastructureStatus(parseInfrastructureSnapshot({version:1,metrics:{"Cloudinary.CRD":principal}}),"Cloudinary","CRD",base).percent,30);
 });

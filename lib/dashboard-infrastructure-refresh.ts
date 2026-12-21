@@ -29,7 +29,7 @@ export async function refreshInfrastructure(io:InfrastructureRefreshIO):Promise<
   const valid=parseInfrastructureSnapshot({version:1,...measured});
   const merged=valid?mergeInfrastructureSnapshots(claimed,valid):claimed;
   const {refreshId:_,...finished}=merged;
-  const completed={...finished,...(valid?.providers?{providers:valid.providers}:{}),completedAt:now().toISOString()};
+  const completed={...finished,...(valid?.providers?{providers:valid.providers}:{}),...(valid?.checks?{checks:valid.checks}:{}),completedAt:now().toISOString()};
   const saved=await io.compareAndSet(lock,completed);
   if(saved)return completed;
   // A manual update or another owner won. Never overwrite a newer snapshot.

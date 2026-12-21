@@ -2,17 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { collectInfrastructure,collectSupabaseInfrastructure,collectVercelInfrastructure,parseVercelCharges,parseVpsMeasurement } from "../lib/dashboard-infrastructure-live";
 const now=new Date("2026-12-20T20:15:00Z"),ref="ukfefrdaivqzxeeknmqr",slug="test-org";
-const env={NEXT_PUBLIC_SUPABASE_URL:`https://${ref}.supabase.co`,DASHBOARD_SUPABASE_TOKEN:"fake-token"};
+const env={NEXT_PUBLIC_SUPABASE_URL:`https://${ref}.supabase.co`,DASHBOARD_SUPABASE_TOKEN:"fake-token",DASHBOARD_SUPABASE_BILLING_TOKEN:"fake-billing-token"};
 const start="2026-12-01T00:00:00Z",end="2027-01-01T00:00:00Z";
 function sbFixture(missingCached=false){
   const urls:string[]=[];
   const fetcher:typeof fetch=async(input,init)=>{
     const url=new URL(String(input));urls.push(url.pathname);assert.equal(url.origin,"https://api.supabase.com");assert.equal(init?.redirect,"error");
-    assert.equal((init?.headers as Record<string,string>).Authorization,"Bearer fake-token");
+    assert.equal((init?.headers as Record<string,string>).Authorization,url.pathname.startsWith("/v2/organizations/")?"Bearer fake-billing-token":"Bearer fake-token");
     if(url.pathname===`/v1/projects/${ref}`)return Response.json({id:ref,organization_slug:slug});
     if(url.pathname.endsWith("billing/subscription"))return Response.json({data:{id:slug,attributes:{plan:{id:"free"},billing_cycle:{start,end},rates:[]}}});
-    if(url.pathname.endsWith("/database/query")){
-      assert.deepEqual(JSON.parse(String(init?.body)),{query:"select pg_database_size(current_database())::bigint as db_bytes",read_only:true});return Response.json([{db_bytes:456453267}]);
+    if(url.pathname.endsWith("/database/query/read-only")){
+      assert.deepEqual(JSON.parse(String(init?.body)),{query:"select pg_catalog.pg_database_size(pg_catalog.current_database())::bigint as db_bytes"});return Response.json([{db_bytes:456453267}]);
     }
     assert.equal(url.searchParams.get("project_refs"),null);assert.equal(url.searchParams.get("start_at"),new Date(start).toISOString());assert.equal(url.searchParams.get("end_at"),now.toISOString());
     const id=url.pathname.split("/").at(-1);
@@ -63,5 +63,50 @@ test("VPS accepts only bounded numeric CPU, RAM and disk observations; rejects i
 
 test("collection differentiates missing config from a failed provider without exposing errors",async()=>{
   const db={from:()=>({select:()=>({in:async()=>({data:null,error:{message:"sensitive-provider-error"}})})})} as unknown as Parameters<typeof collectInfrastructure>[0];
-  assert.deepEqual(await collectInfrastructure(db,{}),{metrics:{},providers:{Supabase:"not_configured",Vercel:"not_configured",VPS:"not_configured",Cloudinary:"unavailable"}});
+  assert.deepEqual(await collectInfrastructure(db,{}),{metrics:{},providers:{Supabase:"not_configured",Vercel:"not_configured",VPS:"not_configured",Cloudinary:"unavailable"},checks:{"Cloudinary.config":"invalid_config"}});
+});
+
+test("separate scoped project and billing tokens are never interchangeable; HTTP errors are sanitized",async()=>{
+ const checks:import("../lib/dashboard-infrastructure").InfrastructureChecks={};
+ const {fetcher}=sbFixture();
+ const result=await collectSupabaseInfrastructure(env,async(input,init)=>{
+  const url=new URL(String(input));
+  if(url.pathname.endsWith("/usage/meters/logs_ingested"))return new Response("private provider error",{status:403});
+  return fetcher(input,init);
+ },now,checks);
+ assert.equal(result["Supabase.LOG"],undefined);
+ assert.equal(result["Supabase.DB"].used,456453267);
+ assert.equal(checks["Supabase.LOG"],"forbidden");
+ assert.equal(checks["Supabase.billing"],"ok");
+ assert.doesNotMatch(JSON.stringify(checks),/private provider error|fake-token/);
+ const missing:typeof checks={};
+ assert.deepEqual(await collectSupabaseInfrastructure({...env,DASHBOARD_SUPABASE_BILLING_TOKEN:undefined},()=>{throw new Error("must not call")},now,missing),{});
+ assert.equal(missing["Supabase.billing"],"not_configured");
+});
+
+test("live Cloudinary collection reads only principal settings and makes one primary utilization call",async(t)=>{
+  const requested:string[][]=[];
+  const requests:string[]=[];
+  const db={from:(table:string)=>{
+    assert.equal(table,"settings");
+    return {select:()=>({in:async(key:string,keys:string[])=>{
+      assert.equal(key,"key");requested.push(keys);
+      return {data:[
+        {key:"CLOUDINARY_CLOUD_NAME",value:"test_primary"},
+        {key:"CLOUDINARY_API_KEY",value:"fake-key"},
+        {key:"CLOUDINARY_API_SECRET",value:"fake-secret"}
+      ],error:null};
+    }})};
+  }} as unknown as Parameters<typeof collectInfrastructure>[0];
+  t.mock.method(globalThis,"fetch",async(url:unknown)=>{
+    requests.push(String(url));
+    return Response.json({credits:{usage:4.2,limit:25}});
+  });
+  const result=await collectInfrastructure(db,{CLOUDINARY_CLOUD_NAME_RESERVA:"test_reserve",CLOUDINARY_API_KEY_RESERVA:"reserve-key",CLOUDINARY_API_SECRET_RESERVA:"reserve-secret"});
+  assert.deepEqual(requested,[["CLOUDINARY_CLOUD_NAME","CLOUDINARY_API_KEY","CLOUDINARY_API_SECRET"]]);
+  assert.deepEqual(requests,["https://api.cloudinary.com/v1_1/test_primary/usage"]);
+  assert.equal(result.providers?.Cloudinary,"ok");
+  assert.equal(result.metrics["Cloudinary.CRD"].used,4.2);
+  assert.equal(result.metrics["Cloudinary.CRD"].scope,"Cloudinary principal");
+  assert.deepEqual(result.checks,{"Cloudinary.config":"ok","Cloudinary.principal":"ok"});
 });

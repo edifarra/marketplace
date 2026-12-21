@@ -7,12 +7,17 @@ export const INFRA_GROUPS = [
 ] as const;
 export type InfrastructureMetric = { used: number; limit: number; unit: string; scope: string; observedAt: string; periodEnd?: string };
 export const INFRASTRUCTURE_REFRESH_MS=4*60*60_000;
-export const INFRASTRUCTURE_COLLECTOR_VERSION = 2;
+export const INFRASTRUCTURE_COLLECTOR_VERSION = 4;
+export const CLOUDINARY_PRIMARY_SCOPE = "Cloudinary principal";
 export type InfrastructureProvider = typeof INFRA_GROUPS[number]["provider"];
 export type InfrastructureProviderStatus = "not_configured" | "unavailable" | "partial" | "ok";
 export type InfrastructureProviderStatuses = Partial<Record<InfrastructureProvider, InfrastructureProviderStatus>>;
-export type InfrastructureSnapshot = { version: 1; metrics: Record<string, InfrastructureMetric>; attemptedAt?: string; completedAt?: string; refreshId?: string; collectorVersion?: number; providers?: InfrastructureProviderStatuses };
-export type InfrastructureCollection = Pick<InfrastructureSnapshot,"metrics" | "providers">;
+const INFRASTRUCTURE_CHECK_KEYS = ["Supabase.project","Supabase.database","Supabase.billing","Supabase.LOG","Supabase.EGR","Cloudinary.config","Cloudinary.principal"] as const;
+const INFRASTRUCTURE_CHECK_CODES = ["ok","not_configured","invalid_config","unauthorized","forbidden","rate_limited","http_error","network_error","invalid_response"] as const;
+export type InfrastructureCheckCode = typeof INFRASTRUCTURE_CHECK_CODES[number];
+export type InfrastructureChecks = Partial<Record<typeof INFRASTRUCTURE_CHECK_KEYS[number], InfrastructureCheckCode>>;
+export type InfrastructureSnapshot = { version: 1; metrics: Record<string, InfrastructureMetric>; attemptedAt?: string; completedAt?: string; refreshId?: string; collectorVersion?: number; providers?: InfrastructureProviderStatuses; checks?: InfrastructureChecks };
+export type InfrastructureCollection = Pick<InfrastructureSnapshot,"metrics" | "providers" | "checks">;
 const metricKeys = new Set(INFRA_GROUPS.flatMap(group=>group.metrics.map(([id])=>group.provider+"."+id)));
 export function parseInfrastructureSnapshot(value: unknown): InfrastructureSnapshot | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -24,6 +29,8 @@ export function parseInfrastructureSnapshot(value: unknown): InfrastructureSnaps
       typeof m.unit!=="string"||!m.unit.trim()||typeof m.scope!=="string"||!m.scope.trim()||
       typeof m.observedAt!=="string"||!Number.isFinite(Date.parse(m.observedAt))||
       (m.periodEnd!==undefined&&(typeof m.periodEnd!=="string"||!Number.isFinite(Date.parse(m.periodEnd)))))return null;
+    // Historical aggregate/reserve measurements do not prove principal-only usage.
+    if(key==="Cloudinary.CRD"&&m.scope!==CLOUDINARY_PRIMARY_SCOPE)continue;
     metrics[key]={used:m.used,limit:m.limit,unit:m.unit,scope:m.scope,observedAt:m.observedAt,...(m.periodEnd?{periodEnd:m.periodEnd}:{})};
   }
   for(const date of [input.attemptedAt,input.completedAt])if(date!==undefined&&(typeof date!=="string"||!Number.isFinite(Date.parse(date))))return null;
@@ -39,10 +46,21 @@ export function parseInfrastructureSnapshot(value: unknown): InfrastructureSnaps
       providers[group.provider]=status;
     }
   }
-  return {version:1,metrics,...(input.collectorVersion?{collectorVersion:input.collectorVersion}:{}),...(input.providers?{providers}:{}),...(input.attemptedAt?{attemptedAt:input.attemptedAt}:{}),...(input.completedAt?{completedAt:input.completedAt}:{}),...(input.refreshId?{refreshId:input.refreshId}:{})};
+  const checks:InfrastructureChecks={};
+  if(input.checks!==undefined){
+    if(!input.checks||typeof input.checks!=="object"||Array.isArray(input.checks))return null;
+    for(const key of INFRASTRUCTURE_CHECK_KEYS){
+      const status=input.checks[key];
+      if(status===undefined)continue;
+      if(!INFRASTRUCTURE_CHECK_CODES.includes(status))return null;
+      checks[key]=status;
+    }
+  }
+  return {version:1,metrics,...(input.checks?{checks}:{}),...(input.collectorVersion?{collectorVersion:input.collectorVersion}:{}),...(input.providers?{providers}:{}),...(input.attemptedAt?{attemptedAt:input.attemptedAt}:{}),...(input.completedAt?{completedAt:input.completedAt}:{}),...(input.refreshId?{refreshId:input.refreshId}:{})};
 }
 export function infrastructureStatus(snapshot: InfrastructureSnapshot|null, provider:string, id:string, now=new Date()){
-  const m=snapshot?.metrics[provider+"."+id];
+  const candidate=snapshot?.metrics[provider+"."+id];
+  const m=provider==="Cloudinary"&&id==="CRD"&&candidate?.scope!==CLOUDINARY_PRIMARY_SCOPE?undefined:candidate;
   const age=m?+now-Date.parse(m.observedAt):Infinity;
   const stale=age>=INFRASTRUCTURE_REFRESH_MS||age< -60_000||(m?.periodEnd&&Date.parse(m.periodEnd)<=+now);
   if(!m||stale)return {percent:null,color:"unknown",metric:m,stale:Boolean(m)};
@@ -53,7 +71,9 @@ export function infrastructureStatus(snapshot: InfrastructureSnapshot|null, prov
 /** Keep previously measured metrics when importing a subset; never replace newer data with older data. */
 export function mergeInfrastructureSnapshots(previous:InfrastructureSnapshot, next:InfrastructureSnapshot):InfrastructureSnapshot {
   const metrics={...previous.metrics};
+  if(metrics["Cloudinary.CRD"]?.scope!==CLOUDINARY_PRIMARY_SCOPE)delete metrics["Cloudinary.CRD"];
   for (const [key,metric] of Object.entries(next.metrics)) {
+    if(key==="Cloudinary.CRD"&&metric.scope!==CLOUDINARY_PRIMARY_SCOPE)continue;
     if (!metrics[key] || Date.parse(metric.observedAt)>Date.parse(metrics[key].observedAt)) metrics[key]=metric;
   }
   return {...previous,metrics};
@@ -75,7 +95,7 @@ export function infrastructureRefreshDue(snapshot:InfrastructureSnapshot|null,no
   });
 }
 export function infrastructureLastUpdate(snapshot:InfrastructureSnapshot|null){
-  const timestamps=Object.values(snapshot?.metrics??{}).map(m=>Date.parse(m.observedAt)).filter(Number.isFinite);
+  const timestamps=Object.entries(snapshot?.metrics??{}).filter(([key,m])=>key!=="Cloudinary.CRD"||m.scope===CLOUDINARY_PRIMARY_SCOPE).map(([,m])=>Date.parse(m.observedAt)).filter(Number.isFinite);
   return timestamps.length?new Date(Math.max(...timestamps)).toISOString():null;
 }
 export function infrastructurePublicSnapshot(snapshot:InfrastructureSnapshot|null):InfrastructureSnapshot|null{

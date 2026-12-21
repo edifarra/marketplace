@@ -1,6 +1,6 @@
 import { Client } from "ssh2";
-import { CLOUDINARY_USAGE_KEYS,collectCloudinaryCredits,resolveCloudinaryUsageAccounts } from "./dashboard-infrastructure-collectors";
-import { INFRA_GROUPS,type InfrastructureCollection,type InfrastructureMetric,type InfrastructureProviderStatuses,type InfrastructureSnapshot } from "./dashboard-infrastructure";
+import { CLOUDINARY_USAGE_KEYS,collectCloudinaryCredits,resolveCloudinaryUsageAccount,infrastructureHttpCode } from "./dashboard-infrastructure-collectors";
+import { INFRA_GROUPS,type InfrastructureCollection,type InfrastructureChecks,type InfrastructureCheckCode,type InfrastructureMetric,type InfrastructureProviderStatuses,type InfrastructureSnapshot } from "./dashboard-infrastructure";
 import type { supabaseAdmin } from "./supabase-admin";
 
 type Metrics=InfrastructureSnapshot["metrics"];
@@ -31,9 +31,17 @@ async function boundedText(response:Response,maxBytes=4_000_000){
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 async function tryValue<T>(run:()=>Promise<T>):Promise<T|null>{try{return await run();}catch{return null;}}
+class MeasurementFailure extends Error {
+  constructor(readonly code:InfrastructureCheckCode){super("Medição indisponível");}
+}
+async function checked<T>(checks:InfrastructureChecks,key:keyof InfrastructureChecks,run:()=>Promise<T>):Promise<T|null>{
+  try{const value=await run();checks[key]="ok";return value;}
+  catch(error){checks[key]=error instanceof MeasurementFailure?error.code:"network_error";return null;}
+}
 async function api(request:typeof fetch,url:URL,token:string,body?:unknown){
   const result=await request(url,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:"error",cache:"no-store",signal:AbortSignal.timeout(12_000)});
-  return JSON.parse(await boundedText(result));
+  if(!result.ok)throw new MeasurementFailure(infrastructureHttpCode(result.status));
+  try{return JSON.parse(await boundedText(result));}catch{throw new MeasurementFailure("invalid_response");}
 }
 function projectRef(env:Env){
   try{
@@ -56,34 +64,34 @@ function meterSummary(payload:Json,id:string,start:Date,end:Date){
 }
 
 /** Management API: organization billing window/quotas, not log queries or per-project egress. */
-export async function collectSupabaseInfrastructure(env:Env,request:typeof fetch=fetch,now=new Date()):Promise<Metrics>{
+export async function collectSupabaseInfrastructure(env:Env,request:typeof fetch=fetch,now=new Date(),checks:InfrastructureChecks={}):Promise<Metrics>{
   const token=env.DASHBOARD_SUPABASE_TOKEN,ref=projectRef(env);
-  if(!token||!ref)return {};
+  const billingToken=env.DASHBOARD_SUPABASE_BILLING_TOKEN;
+  if(!token||!ref){checks["Supabase.project"]="not_configured";return {};}
+  if(!billingToken){checks["Supabase.billing"]="not_configured";return {};}
   const endpoint=(path:string)=>new URL(path,"https://api.supabase.com");
-  const project=await tryValue(()=>api(request,endpoint("/v1/projects/"+ref),token));
+  const project=await checked(checks,"Supabase.project",()=>api(request,endpoint("/v1/projects/"+ref),token));
   const slug=project?.organization_slug??project?.organization_id;
-  if(project?.id!==ref||typeof slug!=="string"||!/^[a-zA-Z0-9_-]+$/.test(slug))return {};
+  if(project?.id!==ref||typeof slug!=="string"||!/^[a-zA-Z0-9_-]+$/.test(slug)){if(project)checks["Supabase.project"]="invalid_response";return {};}
   const [subscription,db]=await Promise.all([
-    tryValue(()=>api(request,endpoint("/v2/organizations/"+slug+"/billing/subscription"),token)),
-    tryValue(()=>api(request,endpoint("/v1/projects/"+ref+"/database/query"),token,{query:"select pg_database_size(current_database())::bigint as db_bytes",read_only:true}))
+    checked(checks,"Supabase.billing",()=>api(request,endpoint("/v2/organizations/"+slug+"/billing/subscription"),billingToken)),
+    checked(checks,"Supabase.database",()=>api(request,endpoint("/v1/projects/"+ref+"/database/query/read-only"),token,{query:"select pg_catalog.pg_database_size(pg_catalog.current_database())::bigint as db_bytes"}))
   ]);
   const billing=subscription?.data?.id===slug?subscription.data.attributes:null;
-  let plan=billing?.plan?.id;
-  if(!plan){
-    const org=await tryValue(()=>api(request,endpoint("/v1/organizations/"+slug),token));
-    if(org?.id===slug)plan=org.plan;
-  }
+  const plan=billing?.plan?.id;
+  if(subscription&&!billing)checks["Supabase.billing"]="invalid_response";
   const out:Metrics={},observedAt=now.toISOString();
   // The current PostgreSQL database size is comparable to Free's documented 500 MB per-project limit.
   // A paid plan's disk quota is a different measure; do not mislabel it as database size.
   const size=Array.isArray(db)&&db.length===1?number(db[0]?.db_bytes):null;
+  if(db&&size===null)checks["Supabase.database"]="invalid_response";
   if(plan==="free"&&size!==null)out["Supabase.DB"]=metric(size,500_000_000,"bytes","Projeto Free · tamanho atual do banco",observedAt);
   const start=new Date(billing?.billing_cycle?.start),periodEnd=new Date(billing?.billing_cycle?.end);
-  if(!Number.isFinite(+start)||!Number.isFinite(+periodEnd)||+start>=+now||+periodEnd<=+now||+now-+start>60*86_400_000)return out;
+  if(!Number.isFinite(+start)||!Number.isFinite(+periodEnd)||+start>=+now||+periodEnd<=+now||+now-+start>60*86_400_000){if(billing)checks["Supabase.billing"]="invalid_response";return out;}
   const getMeter=(id:string)=>{
     const url=endpoint("/v2/organizations/"+slug+"/usage/meters/"+id);
     url.searchParams.set("start_at",start.toISOString());url.searchParams.set("end_at",observedAt);
-    return tryValue(()=>api(request,url,token));
+    return checked(checks,id==="logs_ingested"?"Supabase.LOG":"Supabase.EGR",()=>api(request,url,billingToken));
   };
   const [logs,egress]=await Promise.all([getMeter("logs_ingested"),getMeter("egress")]);
   const logSummary=logs&&meterSummary(logs,"logs_ingested",start,now);
@@ -97,6 +105,8 @@ export async function collectSupabaseInfrastructure(env:Env,request:typeof fetch
     if(matching.length===1&&nonnegative(matching[0].quantity)&&limit)variants.push(metric(matching[0].quantity,limit,"bytes","Organização · "+(variant==="uncached"?"egress sem cache":"egress com cache")+" (maior proporção no ciclo)",observedAt,periodEnd.toISOString()));
   }
   if(variants.length===2)out["Supabase.EGR"]=greatest(variants);
+  if(logs&&!out["Supabase.LOG"])checks["Supabase.LOG"]="invalid_response";
+  if(egress&&!out["Supabase.EGR"])checks["Supabase.EGR"]="invalid_response";
   return out;
 }
 
@@ -196,15 +206,18 @@ export async function collectVpsInfrastructure(env:Env):Promise<Metrics>{
 }
 
 export async function collectInfrastructure(db:ReturnType<typeof supabaseAdmin>,env:Env=process.env):Promise<InfrastructureCollection>{
+  const checks:InfrastructureChecks={};
   const jobs=[
-    {configured:Boolean(env.DASHBOARD_SUPABASE_TOKEN && projectRef(env)),run:()=>collectSupabaseInfrastructure(env)},
+    {configured:Boolean(env.DASHBOARD_SUPABASE_TOKEN && env.DASHBOARD_SUPABASE_BILLING_TOKEN && projectRef(env)),run:()=>collectSupabaseInfrastructure(env,fetch,new Date(),checks)},
     {configured:Boolean(env.DASHBOARD_VERCEL_TOKEN),run:()=>collectVercelInfrastructure(env)},
     {configured:Boolean(env.DASHBOARD_VPS_HOST && env.DASHBOARD_VPS_USER && env.DASHBOARD_VPS_KEY_BASE64 && env.DASHBOARD_VPS_HOST_SHA256),run:()=>collectVpsInfrastructure(env)},
     {configured:true,run:async()=>{
       const {data,error}=await db.from("settings").select("key,value").in("key",CLOUDINARY_USAGE_KEYS);
-      if(error)throw new Error("Configuração Cloudinary indisponível");
-      const accounts=resolveCloudinaryUsageAccounts(new Map((data??[]).map(row=>[row.key,row.value])),env);
-      return {"Cloudinary.CRD":await collectCloudinaryCredits(accounts)};
+      if(error){checks["Cloudinary.config"]="invalid_config";throw new Error("Configuração Cloudinary indisponível");}
+      let account;
+      try{account=resolveCloudinaryUsageAccount(new Map((data??[]).map(row=>[row.key,row.value])),env);checks["Cloudinary.config"]="ok";}
+      catch{checks["Cloudinary.config"]="invalid_config";throw new Error("Configuração Cloudinary indisponível");}
+      return {"Cloudinary.CRD":await collectCloudinaryCredits(account,fetch,checks)};
     }}
   ];
   const providers:InfrastructureProviderStatuses={},metrics:Metrics={};
@@ -216,5 +229,5 @@ export async function collectInfrastructure(db:ReturnType<typeof supabaseAdmin>,
     if(result)Object.assign(metrics,result);
   }
   // Only fixed status codes and validated metrics will be persisted; no provider errors or credentials.
-  return {metrics,providers};
+  return {metrics,providers,checks};
 }

@@ -1,6 +1,6 @@
 "use client";
 import { Fragment, useEffect, useState } from "react";
-import { INFRA_GROUPS, infrastructureStatus, parseInfrastructureSnapshot, infrastructureRefreshDue, infrastructureLastUpdate } from "@/lib/dashboard-infrastructure";
+import { INFRA_GROUPS, type InfrastructureCheckCode, infrastructureStatus, parseInfrastructureSnapshot, infrastructureRefreshDue, infrastructureLastUpdate } from "@/lib/dashboard-infrastructure";
 
 function ProviderIcon({name}:{name:string}){
   return <svg viewBox="0 0 24 24" width="20" height="20" role="img" aria-label={name}>
@@ -11,6 +11,7 @@ function ProviderIcon({name}:{name:string}){
     :<g fill="none" stroke="#3448C5" strokeWidth="2.3" strokeLinecap="round"><path d="M5 17a4.5 4.5 0 0 1-.5-9 7 7 0 0 1 13-1A5 5 0 0 1 19 17"/><path d="m7 17 3-3 3 3 3-3 3 3"/></g>}
   </svg>;
 }
+const checkLabels:Record<InfrastructureCheckCode,string>={ok:"OK",not_configured:"não configurado",invalid_config:"configuração inválida",unauthorized:"autenticação recusada (401)",forbidden:"acesso negado (403)",rate_limited:"limite de requisições (429)",http_error:"erro HTTP",network_error:"falha de conexão",invalid_response:"resposta incompatível"};
 function updateDate(value: string){
   const date=new Date(value);
   return new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit"}).format(date)+" às "+new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).format(date);
@@ -45,8 +46,9 @@ export function DashboardInfrastructure({value}:{value:unknown}){
         {group.metrics.map(([id,label],i)=>{
           const s=infrastructureStatus(snapshot,group.provider,id);
           const m=s.metric;
+          const checks=Object.entries(snapshot?.checks??{}).filter(([key])=>key.startsWith(group.provider+".")).map(([key,code])=>key.split(".")[1]+": "+checkLabels[code as InfrastructureCheckCode]).join(" · ");
           const details=m?`${m.scope}: ${m.used.toLocaleString("pt-BR")} / ${m.limit.toLocaleString("pt-BR")} ${m.unit}. Medição: ${new Date(m.observedAt).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"})}.`:snapshot?.providers?.[group.provider]==="not_configured"?"Credenciais de monitoramento não configuradas.":snapshot?.providers?.[group.provider]==="unavailable"?"A fonte não retornou uma medição válida.": "Medição indisponível.";
-          return <span key={id} className="dashboard-infra-metric" title={`${group.provider} — ${label}. ${details}${s.stale?" Medição expirada.":""}`}><span>{id}</span><i className={`dashboard-infra-dot ${s.color}`} aria-hidden="true"/><span>{s.percent===null?"—":s.percent+"%"}{i<group.metrics.length-1?";":""}</span></span>;
+          return <span key={id} className="dashboard-infra-metric" title={`${group.provider} — ${label}. ${details}${s.stale?" Medição expirada.":""}${checks?" "+checks:""}`}><span>{id}</span><i className={`dashboard-infra-dot ${s.color}`} aria-hidden="true"/><span>{s.percent===null?"—":s.percent+"%"}{i<group.metrics.length-1?";":""}</span></span>;
         })}
       </div>
     </Fragment>)}

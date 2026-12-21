@@ -1,24 +1,19 @@
 {
   "schemaVersion": 1,
-  "base": "2a2527c708185a5f693af003d41b13ce4f55f4a3",
+  "base": "344ffbd602488c789c3fb196733ea4cc4d18336f",
   "files": [
+    ".env.example",
     ".smart-deploy-plan.json",
     "app/components/dashboard-infrastructure.tsx",
-    "app/globals.css",
-    "app/vendas/page.tsx",
-    "app/vendas/sales-grid.tsx",
     "docs/gmud-dashboard.md",
     "lib/dashboard-infrastructure-collectors.ts",
     "lib/dashboard-infrastructure-live.ts",
     "lib/dashboard-infrastructure-refresh.ts",
     "lib/dashboard-infrastructure.ts",
-    "lib/sales-item-navigation.ts",
+    "scripts/dashboard-infrastructure-snapshot.ts",
     "tests/dashboard-infrastructure-collectors.test.ts",
     "tests/dashboard-infrastructure-live.test.ts",
-    "tests/dashboard-infrastructure-refresh.test.ts",
-    "tests/helpers/page-harness.ts",
-    "tests/sales-item-navigation.test.ts",
-    "tests/sales-mobile-presentation.test.ts"
+    "tests/dashboard-infrastructure-refresh.test.ts"
   ],
   "dependenciesChanged": false
 }

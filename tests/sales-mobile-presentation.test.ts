@@ -92,3 +92,35 @@ test("shared mobile disclosure starts closed, keeps filter form mounted and can 
  const css=readFileSync("app/globals.css","utf8");
  assert.match(css,/\.mobile-filter-panel:not\(\.open\) \.mobile-filter-body\s*\{\s*display:none/);
 });
+
+test("expanded sale item includes brand and exact destination links with safe external target",()=>{
+ const h=hooks();
+ const {SalesGrid}=loadPage("app/vendas/sales-grid.tsx",{react:h.react,"next/navigation":{useRouter:()=>({refresh(){}})}});
+ const row=sale();
+ row.items[0]={...row.items[0],brand:"Semp TCL",productDetailUrl:"/produtos/test-product",listingUrl:"https://produto.mercadolivre.com.br/MLB-123-_JM"};
+ const entry=elements(SalesGrid({rows:[row]})).find(n=>n.props.row===row);
+ const parts=elements(entry.type({...entry.props,expanded:true}));
+ const audit=parts.find(n=>n.props.className==="sale-item-audit");
+ assert.match(textContent(audit),/MARCA: Semp TCL/);
+ const links=elements(audit).filter(n=>n.type==="a");
+ assert.equal(links.length,2);
+ assert.equal(links[0].props.href,row.items[0].productDetailUrl);
+ assert.equal(links[0].props.target,undefined);
+ assert.equal(links[1].props.href,row.items[0].listingUrl);
+ assert.equal(links[1].props.target,"_blank");
+ assert.equal(links[1].props.rel,"noopener noreferrer");
+ const missing=elements(entry.type({...entry.props,expanded:true,row:{...row,items:[{...row.items[0],brand:null,productDetailUrl:null,listingUrl:null}]}}));
+ const missingAudit=missing.find(n=>n.props.className==="sale-item-audit");
+ assert.match(textContent(missingAudit),/MARCA: Não informada/);
+ assert.equal(elements(missingAudit).filter(n=>n.type==="button"&&n.props.disabled).length,2);
+});
+
+test("a Mercado Livre package preserves individual item listing destinations",()=>{
+ const first=sale({packId:"pack"});
+ const second=sale({id:"sale-2",orderIds:["456"],packId:"pack"});
+ first.items[0].listingUrl="https://produto.mercadolivre.com.br/MLB-123-_JM";
+ second.items[0].listingUrl="https://produto.mercadolivre.com.br/MLB-456-_JM";
+ const grouped=groupMercadoLivrePackageRows([first,second],String);
+ assert.equal(grouped.length,1);
+ assert.deepEqual(grouped[0].items.map(item=>item.listingUrl),[first.items[0].listingUrl,second.items[0].listingUrl]);
+});

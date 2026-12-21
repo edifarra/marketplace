@@ -8,7 +8,11 @@ type UsageAccount = { cloudName: string; apiKey: string; apiSecret: string; labe
 export function resolveCloudinaryUsageAccounts(settings: ReadonlyMap<string, unknown>, env: Record<string,string|undefined>): UsageAccount[] {
   const value = (key: string) => {
     const stored = settings.get(key);
-    return (typeof stored === "string" ? stored : "") || env[key] || "";
+    // JSONB settings also contain numeric Cloudinary API keys. Do not
+    // round an unsafe integer or convert a secret/cloud name from a number.
+    const numericKey = (key === "CLOUDINARY_API_KEY" || key === "CLOUDINARY_API_KEY_RESERVA") &&
+      typeof stored === "number" && Number.isSafeInteger(stored) && stored > 0;
+    return (typeof stored === "string" ? stored : numericKey ? String(stored) : "") || env[key] || "";
   };
   const accounts: UsageAccount[] = [];
   for (const [keys,label,required] of [[primaryKeys,"principal",true],[reserveKeys,"reserva",false]] as const) {

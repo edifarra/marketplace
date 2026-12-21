@@ -1,6 +1,6 @@
 import { Client } from "ssh2";
 import { CLOUDINARY_USAGE_KEYS,collectCloudinaryCredits,resolveCloudinaryUsageAccounts } from "./dashboard-infrastructure-collectors";
-import { type InfrastructureMetric,type InfrastructureSnapshot } from "./dashboard-infrastructure";
+import { INFRA_GROUPS,type InfrastructureCollection,type InfrastructureMetric,type InfrastructureProviderStatuses,type InfrastructureSnapshot } from "./dashboard-infrastructure";
 import type { supabaseAdmin } from "./supabase-admin";
 
 type Metrics=InfrastructureSnapshot["metrics"];
@@ -195,18 +195,26 @@ export async function collectVpsInfrastructure(env:Env):Promise<Metrics>{
   return parseVpsMeasurement(JSON.parse(output));
 }
 
-export async function collectInfrastructure(db:ReturnType<typeof supabaseAdmin>,env:Env=process.env):Promise<Metrics>{
+export async function collectInfrastructure(db:ReturnType<typeof supabaseAdmin>,env:Env=process.env):Promise<InfrastructureCollection>{
   const jobs=[
-    ()=>collectSupabaseInfrastructure(env),
-    ()=>collectVercelInfrastructure(env),
-    ()=>collectVpsInfrastructure(env),
-    async()=>{
+    {configured:Boolean(env.DASHBOARD_SUPABASE_TOKEN && projectRef(env)),run:()=>collectSupabaseInfrastructure(env)},
+    {configured:Boolean(env.DASHBOARD_VERCEL_TOKEN),run:()=>collectVercelInfrastructure(env)},
+    {configured:Boolean(env.DASHBOARD_VPS_HOST && env.DASHBOARD_VPS_USER && env.DASHBOARD_VPS_KEY_BASE64 && env.DASHBOARD_VPS_HOST_SHA256),run:()=>collectVpsInfrastructure(env)},
+    {configured:true,run:async()=>{
       const {data,error}=await db.from("settings").select("key,value").in("key",CLOUDINARY_USAGE_KEYS);
       if(error)throw new Error("Configuração Cloudinary indisponível");
       const accounts=resolveCloudinaryUsageAccounts(new Map((data??[]).map(row=>[row.key,row.value])),env);
       return {"Cloudinary.CRD":await collectCloudinaryCredits(accounts)};
-    }
+    }}
   ];
-  const results=await Promise.all(jobs.map(job=>tryValue(job)));
-  return Object.assign({},...results.filter((m):m is Metrics=>m!==null));
+  const providers:InfrastructureProviderStatuses={},metrics:Metrics={};
+  const results=await Promise.all(jobs.map(job=>job.configured?tryValue(job.run):null));
+  for(let index=0;index<INFRA_GROUPS.length;index++){
+    const group=INFRA_GROUPS[index],result=results[index];
+    const count=group.metrics.filter(([id])=>result?.[group.provider+"."+id]).length;
+    providers[group.provider]=!jobs[index].configured?"not_configured":count===0?"unavailable":count<group.metrics.length?"partial":"ok";
+    if(result)Object.assign(metrics,result);
+  }
+  // Only fixed status codes and validated metrics will be persisted; no provider errors or credentials.
+  return {metrics,providers};
 }

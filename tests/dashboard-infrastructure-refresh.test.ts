@@ -21,7 +21,7 @@ function storage(){
 test("a burst of dashboard opens makes one provider collection; cached values last exactly four hours",async()=>{
   const store=storage();let calls=0,now=base,release!:()=>void;
   const gate=new Promise<void>(resolve=>{release=resolve;});
-  const io={...store,now:()=>now,collect:async()=>{calls++;await gate;return {"Supabase.DB":metric(now)};}};
+  const io={...store,now:()=>now,collect:async()=>{calls++;await gate;return {metrics:{"Supabase.DB":metric(now)}};}};
   const requests=Array.from({length:20},()=>refreshInfrastructure(io));
   await new Promise(resolve=>setTimeout(resolve,5));
   assert.equal(calls,1);
@@ -37,23 +37,39 @@ test("a burst of dashboard opens makes one provider collection; cached values la
 });
 test("provider failure does not reset the timestamp or retry on each access",async()=>{
   const store=storage();let calls=0,now=base;
-  const first=await refreshInfrastructure({...store,now:()=>now,collect:async()=>({"Supabase.DB":metric(now)})});
+  const first=await refreshInfrastructure({...store,now:()=>now,collect:async()=>({metrics:{"Supabase.DB":metric(now)}})});
   now=new Date(+base+INFRASTRUCTURE_REFRESH_MS);
   const failed=await refreshInfrastructure({...store,now:()=>now,collect:async()=>{calls++;throw new Error("provider unavailable");}});
   assert.equal(infrastructureLastUpdate(failed),infrastructureLastUpdate(first));
   assert.equal(infrastructureStatus(failed,"Supabase","DB",now).percent,null);
-  await refreshInfrastructure({...store,now:()=>now,collect:async()=>{calls++;return {};}});
+  await refreshInfrastructure({...store,now:()=>now,collect:async()=>{calls++;return {metrics:{}};}});
   assert.equal(calls,1);
 });
 test("CAS never overwrites a concurrent manual snapshot",async()=>{
   const store=storage();
   const manual:InfrastructureSnapshot={version:1,metrics:{"VPS.RAM":metric(new Date(+base+1),25)}};
   const result=await refreshInfrastructure({...store,now:()=>base,collect:async()=>{
-    await store.compareAndSet(await store.read(),manual);return {"Supabase.DB":metric(base)};
+    await store.compareAndSet(await store.read(),manual);return {metrics:{"Supabase.DB":metric(base)}};
   }});
   assert.deepEqual(result,manual);assert.deepEqual(store.get()?.value,manual);
 });
 test("expired billing periods remain unknown even with recent observations",()=>{
   const snapshot:InfrastructureSnapshot={version:1,metrics:{"Supabase.LOG":{...metric(base),periodEnd:base.toISOString()}}};
   assert.equal(infrastructureStatus(snapshot,"Supabase","LOG",base).percent,null);
+});
+
+test("a completed empty legacy snapshot gets one recovery attempt after the collector fix",async()=>{
+  const store=storage();let calls=0;
+  const previous:InfrastructureSnapshot={version:1,metrics:{},attemptedAt:base.toISOString(),completedAt:base.toISOString()};
+  await store.compareAndSet(null,previous);
+  const now=new Date(+base+60_000);
+  const io={...store,now:()=>now,collect:async()=>{calls++;return {metrics:{},providers:{Supabase:"not_configured" as const,Cloudinary:"unavailable" as const}};}};
+  assert.equal(infrastructureRefreshDue(previous,now),true);
+  const result=await refreshInfrastructure(io);
+  assert.equal(calls,1);
+  assert.equal(result.collectorVersion,2);
+  assert.deepEqual(result.providers,{Supabase:"not_configured",Cloudinary:"unavailable"});
+  await refreshInfrastructure(io);
+  assert.equal(calls,1);
+  assert.equal(infrastructureRefreshDue({...previous,metrics:{"Supabase.DB":metric(base)}},now),false);
 });

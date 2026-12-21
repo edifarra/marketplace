@@ -38,3 +38,15 @@ test("Partial snapshot keeps other and newer metrics; equal timestamps do not re
   assert.deepEqual(result.metrics,{"VPS.SSD":b,"Supabase.DB":a,"VPS.CPU":b});
   assert.deepEqual(mergeInfrastructureSnapshots(previous,{version:1,metrics:{"Supabase.DB":b}}).metrics["Supabase.DB"],b);
 });
+
+test("numeric Cloudinary API keys from JSONB are normalized without accepting lossy integers or numeric secrets",()=>{
+  const settings=new Map<string,unknown>(Object.entries({...config,CLOUDINARY_API_KEY:123456789012345,CLOUDINARY_API_KEY_RESERVA:123456789012346}));
+  const accounts=resolveCloudinaryUsageAccounts(settings,{});
+  assert.equal(accounts[0].apiKey,"123456789012345");
+  assert.equal(accounts[1].apiKey,"123456789012346");
+  settings.set("CLOUDINARY_API_KEY",Number.MAX_SAFE_INTEGER+1);
+  assert.throws(()=>resolveCloudinaryUsageAccounts(settings,{}),/principal/);
+  settings.set("CLOUDINARY_API_KEY",123456789012345);
+  settings.set("CLOUDINARY_API_SECRET",12345);
+  assert.throws(()=>resolveCloudinaryUsageAccounts(settings,{}),/principal/);
+});

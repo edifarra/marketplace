@@ -19,6 +19,7 @@ export function loadPage(path: string, mocks: Record<string, unknown>, source?: 
       if (name === "@/lib/shopee-finance.mjs" || name === "./shopee-finance.mjs")
         return requireModule("../../lib/shopee-finance.mjs");
       if (name === "@/lib/sales-mobile-presentation") return requireModule("../../lib/sales-mobile-presentation");
+      if (name === "@/lib/sales-item-navigation") return requireModule("../../lib/sales-item-navigation");
       if (name === "@/lib/mercado-livre-packages") return requireModule("../../lib/mercado-livre-packages");
       if (name === "react/jsx-runtime") return requireModule(name);
       if (name === "next/link") return { default: "a", __esModule: true };

@@ -11,6 +11,10 @@ function ProviderIcon({name}:{name:string}){
     :<g fill="none" stroke="#3448C5" strokeWidth="2.3" strokeLinecap="round"><path d="M5 17a4.5 4.5 0 0 1-.5-9 7 7 0 0 1 13-1A5 5 0 0 1 19 17"/><path d="m7 17 3-3 3 3 3-3 3 3"/></g>}
   </svg>;
 }
+function updateDate(value: string){
+  const date=new Date(value);
+  return new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit"}).format(date)+" às "+new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).format(date);
+}
 export function DashboardInfrastructure({value}:{value:unknown}){
   const [snapshot,setSnapshot]=useState(()=>parseInfrastructureSnapshot(value));
   const [loading,setLoading]=useState(false);
@@ -30,7 +34,8 @@ export function DashboardInfrastructure({value}:{value:unknown}){
     return ()=>{active=false;};
   },[value]);
   const lastUpdate=infrastructureLastUpdate(snapshot);
-  const updateLabel=lastUpdate?new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit"}).format(new Date(lastUpdate))+" às "+new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).format(new Date(lastUpdate)):null;
+  const updateLabel=lastUpdate?updateDate(lastUpdate):null;
+  const attemptLabel=snapshot?.attemptedAt?updateDate(snapshot.attemptedAt):null;
   const total=INFRA_GROUPS.reduce((n,g)=>n+g.metrics.length,0);
   const fresh=INFRA_GROUPS.reduce((n,g)=>n+g.metrics.filter(([id])=>infrastructureStatus(snapshot,g.provider,id).percent!==null).length,0);
   const updating=loading||Boolean(snapshot?.attemptedAt&&(!snapshot.completedAt||Date.parse(snapshot.completedAt)<Date.parse(snapshot.attemptedAt))&&Date.now()-Date.parse(snapshot.attemptedAt)<60_000);
@@ -40,11 +45,11 @@ export function DashboardInfrastructure({value}:{value:unknown}){
         {group.metrics.map(([id,label],i)=>{
           const s=infrastructureStatus(snapshot,group.provider,id);
           const m=s.metric;
-          const details=m?`${m.scope}: ${m.used.toLocaleString("pt-BR")} / ${m.limit.toLocaleString("pt-BR")} ${m.unit}. Medição: ${new Date(m.observedAt).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"})}.`:"Medição indisponível.";
+          const details=m?`${m.scope}: ${m.used.toLocaleString("pt-BR")} / ${m.limit.toLocaleString("pt-BR")} ${m.unit}. Medição: ${new Date(m.observedAt).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"})}.`:snapshot?.providers?.[group.provider]==="not_configured"?"Credenciais de monitoramento não configuradas.":snapshot?.providers?.[group.provider]==="unavailable"?"A fonte não retornou uma medição válida.": "Medição indisponível.";
           return <span key={id} className="dashboard-infra-metric" title={`${group.provider} — ${label}. ${details}${s.stale?" Medição expirada.":""}`}><span>{id}</span><i className={`dashboard-infra-dot ${s.color}`} aria-hidden="true"/><span>{s.percent===null?"—":s.percent+"%"}{i<group.metrics.length-1?";":""}</span></span>;
         })}
       </div>
     </Fragment>)}
-    <span className="dashboard-infra-updated" title={`${fresh} de ${total} indicadores com medição válida nas últimas 4 horas. Cada indicador informa a própria medição.`} aria-live="polite">{updating?"Atualizando…":updateLabel?`Última atualização ${updateLabel}${fresh<total?" (parcial)":""}`:"Sem atualização"}</span>
+    <span className="dashboard-infra-updated" title={`${fresh} de ${total} indicadores com medição válida nas últimas 4 horas. Cada indicador informa a própria medição. Se não houver dados, mostra a última tentativa.`} aria-live="polite">{updating?"Atualizando…":updateLabel?`Última atualização ${updateLabel}${fresh<total?" (parcial)":""}`:attemptLabel?`Sem medição · tentativa ${attemptLabel}`:"Sem atualização"}</span>
   </div>;
 }

@@ -7,7 +7,12 @@ export const INFRA_GROUPS = [
 ] as const;
 export type InfrastructureMetric = { used: number; limit: number; unit: string; scope: string; observedAt: string; periodEnd?: string };
 export const INFRASTRUCTURE_REFRESH_MS=4*60*60_000;
-export type InfrastructureSnapshot = { version: 1; metrics: Record<string, InfrastructureMetric>; attemptedAt?: string; completedAt?: string; refreshId?: string };
+export const INFRASTRUCTURE_COLLECTOR_VERSION = 2;
+export type InfrastructureProvider = typeof INFRA_GROUPS[number]["provider"];
+export type InfrastructureProviderStatus = "not_configured" | "unavailable" | "partial" | "ok";
+export type InfrastructureProviderStatuses = Partial<Record<InfrastructureProvider, InfrastructureProviderStatus>>;
+export type InfrastructureSnapshot = { version: 1; metrics: Record<string, InfrastructureMetric>; attemptedAt?: string; completedAt?: string; refreshId?: string; collectorVersion?: number; providers?: InfrastructureProviderStatuses };
+export type InfrastructureCollection = Pick<InfrastructureSnapshot,"metrics" | "providers">;
 const metricKeys = new Set(INFRA_GROUPS.flatMap(group=>group.metrics.map(([id])=>group.provider+"."+id)));
 export function parseInfrastructureSnapshot(value: unknown): InfrastructureSnapshot | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -23,7 +28,18 @@ export function parseInfrastructureSnapshot(value: unknown): InfrastructureSnaps
   }
   for(const date of [input.attemptedAt,input.completedAt])if(date!==undefined&&(typeof date!=="string"||!Number.isFinite(Date.parse(date))))return null;
   if(input.refreshId!==undefined&&(typeof input.refreshId!=="string"||!/^[0-9a-f-]{36}$/.test(input.refreshId)))return null;
-  return {version:1,metrics,...(input.attemptedAt?{attemptedAt:input.attemptedAt}:{}),...(input.completedAt?{completedAt:input.completedAt}:{}),...(input.refreshId?{refreshId:input.refreshId}:{})};
+  if(input.collectorVersion!==undefined&&(!Number.isSafeInteger(input.collectorVersion)||input.collectorVersion<1))return null;
+  const providers:InfrastructureProviderStatuses={};
+  if(input.providers!==undefined){
+    if(!input.providers||typeof input.providers!=="object"||Array.isArray(input.providers))return null;
+    for(const group of INFRA_GROUPS){
+      const status=input.providers[group.provider];
+      if(status===undefined)continue;
+      if(!["not_configured","unavailable","partial","ok"].includes(status))return null;
+      providers[group.provider]=status;
+    }
+  }
+  return {version:1,metrics,...(input.collectorVersion?{collectorVersion:input.collectorVersion}:{}),...(input.providers?{providers}:{}),...(input.attemptedAt?{attemptedAt:input.attemptedAt}:{}),...(input.completedAt?{completedAt:input.completedAt}:{}),...(input.refreshId?{refreshId:input.refreshId}:{})};
 }
 export function infrastructureStatus(snapshot: InfrastructureSnapshot|null, provider:string, id:string, now=new Date()){
   const m=snapshot?.metrics[provider+"."+id];
@@ -47,6 +63,10 @@ export function mergeInfrastructureSnapshots(previous:InfrastructureSnapshot, ne
  * without refresh metadata can avoid another collection when fully fresh. */
 export function infrastructureRefreshDue(snapshot:InfrastructureSnapshot|null,now=new Date()){
   if(!snapshot)return true;
+  // One recovery attempt on the fixed collector, only for a completed, empty
+  // snapshot from the old collector. Never bypass the interval for valid readings.
+  if(snapshot.attemptedAt && snapshot.completedAt && !snapshot.refreshId &&
+    !Object.keys(snapshot.metrics).length && (snapshot.collectorVersion??1)<INFRASTRUCTURE_COLLECTOR_VERSION) return true;
   const elapsed=snapshot.attemptedAt?+now-Date.parse(snapshot.attemptedAt):Infinity;
   if(elapsed>=-60_000&&elapsed<INFRASTRUCTURE_REFRESH_MS)return false;
   return [...metricKeys].some(key=>{

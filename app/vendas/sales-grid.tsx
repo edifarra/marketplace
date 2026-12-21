@@ -37,7 +37,7 @@ export type SaleGridRow = {
   details: Array<{ label: string; value: string }>;
   customer: { name: string };
   deliveryCode: string;
-  items: Array<{ sku: string; description: string; variations: string[]; quantity: number; unitValue: string; totalValue: string; imageUrl: string; mobileThumbnailUrl?: string | null }>;
+  items: Array<{ sku: string; description: string; variations: string[]; quantity: number; unitValue: string; totalValue: string; imageUrl: string; mobileThumbnailUrl?: string | null; brand?: string | null; productDetailUrl?: string | null; listingUrl?: string | null }>;
   shippingHistory: Array<{ date: string; status: string; description: string }>;
 };
 
@@ -198,7 +198,13 @@ function SaleEntry({ row, expanded, onToggle }: { row: SaleGridRow; expanded: bo
               <div><span>Valor unitário</span><strong>{item.unitValue}</strong></div>
               <div><span>Valor total</span><strong>{item.totalValue}</strong></div>
             </div>
-            <div className="sale-item-audit">{audit ? <><strong>{audit.sku}</strong><span>{audit.message}</span><small>Físico: {audit.physical} · Disponível: {audit.available} · Reservas ativas: {audit.activeReservations} · Disponível esperado: {audit.expectedAvailable}</small></> : <><strong>{item.sku}</strong><span>Auditoria de estoque não informada.</span></>}</div>
+            <div className="sale-item-audit">{audit ? <><strong>{audit.sku}</strong><span>{audit.message}</span><small>Físico: {audit.physical} · Disponível: {audit.available} · Reservas ativas: {audit.activeReservations} · Disponível esperado: {audit.expectedAvailable}</small></> : <><strong>{item.sku}</strong><span>Auditoria de estoque não informada.</span></>}
+              <strong className="sale-item-brand">MARCA: {item.brand || "Não informada"}</strong>
+              <div className="sale-item-links">
+                {item.productDetailUrl ? <a href={item.productDetailUrl}>Ver Produto</a> : <button type="button" disabled title="Produto não vinculado ao SKU">Ver Produto</button>}
+                {item.listingUrl ? <a href={item.listingUrl} target="_blank" rel="noopener noreferrer">Ver Anúncio</a> : <button type="button" disabled title="Anúncio original não identificado na venda">Ver Anúncio</button>}
+              </div>
+            </div>
             <div className="sale-item-cover">{item.imageUrl ? <img src={item.imageUrl} alt={`Foto 1 do produto ${item.sku}`} /> : <span>Sem foto</span>}</div>
           </article>;
         }) : <div className="muted">Itens não informados.</div>}</div>

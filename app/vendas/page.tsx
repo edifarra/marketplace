@@ -7,6 +7,7 @@ import { SalesGrid, type SaleGridRow } from "./sales-grid";
 import { UpdateSalesButton } from "./update-sales-button";
 import { MobileFilterPanel } from "../components/mobile-filter-panel";
 import { saleMobileThumbnail } from "@/lib/sales-mobile-presentation";
+import { saleListingUrl, saleProductNavigation } from "@/lib/sales-item-navigation";
 import { deferredShipping, extractSaleShipping, overduePrintedLabel, saleLabelPrintedAt, saleShippingAction } from "@/lib/sales-fulfillment";
 import { groupMercadoLivrePackageRows } from "@/lib/mercado-livre-packages";
 
@@ -29,7 +30,7 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     loadAllSalesRows((from, to) => db.from("venda").select("id,marketplace,order_id,status_original,valor_produtos,valor_frete,valor_taxas,valor_descontos,valor_liquido,data_venda,shipment_id,raw_data,created_at,updated_at,status_venda(internal_status,description)").order("data_venda", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id").range(from, to), "venda"),
     loadAllSalesRows((from, to) => db.from("venda_item").select("venda_id,sku,quantidade,valor_unitario,valor_total").order("id").range(from, to), "venda_item"),
     loadAllSalesRows((from, to) => db.from("config_marketplace_accounts").select("id,name,nickname,marketplace,seller_id,account_id,shop_id").order("id").range(from, to), "config_marketplace_accounts"),
-    loadAllSalesRows((from, to) => db.from("products").select("sku,title").order("id").range(from, to), "products"),
+    loadAllSalesRows((from, to) => db.from("products").select("id,sku,title,config_brands(name)").order("id").range(from, to), "products"),
     loadAllSalesRows((from, to) => db.from("venda_estoque_auditoria").select("venda_id,sku,status,mensagem,estoque_fisico,estoque_disponivel,reservas_ativas,estoque_disponivel_esperado,checked_at").order("id").range(from, to), "venda_estoque_auditoria")
   ]);
   const salesRows = sales as unknown as Sale[];
@@ -79,6 +80,7 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
     shipmentMembers.set(key,group);
   }
   const productTitles = new Map((products || []).map((product) => [normalizeSku(product.sku), String(product.title || "")]));
+  const productNavigation = saleProductNavigation(products || []);
   const shippingTodaySales = ((sales || []) as unknown as Sale[])
     .filter(isEffectiveSale)
     .filter((sale) => !deferredShipping(sale) && !overduePrintedLabel(sale) && Boolean(saleShippingAction(sale)))
@@ -216,6 +218,9 @@ export default async function SalesPage({ searchParams }: { searchParams?: Promi
         sku: String(item.sku || ""),
         description: productTitles.get(normalizeSku(item.sku)) || sourceTitles.get(normalizeSku(item.sku)) || "Descrição não encontrada",
         variations: sourceVariations.get(normalizeSku(item.sku)) || [],
+        brand: productNavigation.get(normalizeSku(item.sku))?.brand ?? null,
+        productDetailUrl: productNavigation.get(normalizeSku(item.sku))?.productDetailUrl ?? null,
+        listingUrl: saleListingUrl(raw, String(item.sku || ""), sale.marketplace, account),
         quantity: Number(item.quantidade || 0),
         unitValue: money(Number(item.valor_unitario || 0)),
         totalValue: money(Number(item.valor_total || 0)),

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectSupabaseInfrastructure,collectVercelInfrastructure,parseVercelCharges,parseVpsMeasurement } from "../lib/dashboard-infrastructure-live";
+import { collectInfrastructure,collectSupabaseInfrastructure,collectVercelInfrastructure,parseVercelCharges,parseVpsMeasurement } from "../lib/dashboard-infrastructure-live";
 const now=new Date("2026-12-20T20:15:00Z"),ref="ukfefrdaivqzxeeknmqr",slug="test-org";
 const env={NEXT_PUBLIC_SUPABASE_URL:`https://${ref}.supabase.co`,DASHBOARD_SUPABASE_TOKEN:"fake-token"};
 const start="2026-12-01T00:00:00Z",end="2027-01-01T00:00:00Z";
@@ -59,4 +59,9 @@ test("Vercel FOCUS aggregates team usage and compares distinct transfer and exec
 test("VPS accepts only bounded numeric CPU, RAM and disk observations; rejects impossible usage",()=>{
   const result=parseVpsMeasurement({SSD:{used:90,limit:100},RAM:{used:20,limit:100},CPU:{used:120,limit:100},secret:"forbidden"},now);
   assert.equal(result["VPS.SSD"].used,90);assert.equal(result["VPS.RAM"].used,20);assert.equal(result["VPS.CPU"],undefined);assert.doesNotMatch(JSON.stringify(result),/secret|forbidden/);
+});
+
+test("collection differentiates missing config from a failed provider without exposing errors",async()=>{
+  const db={from:()=>({select:()=>({in:async()=>({data:null,error:{message:"sensitive-provider-error"}})})})} as unknown as Parameters<typeof collectInfrastructure>[0];
+  assert.deepEqual(await collectInfrastructure(db,{}),{metrics:{},providers:{Supabase:"not_configured",Vercel:"not_configured",VPS:"not_configured",Cloudinary:"unavailable"}});
 });

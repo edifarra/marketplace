@@ -8,7 +8,7 @@ import { getGoogleDriveSettings } from "@/lib/google-drive-config";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getCurrentUser } from "@/lib/auth";
 import { getDashboardData } from "@/lib/dashboard-data";
-import { INFRASTRUCTURE_SETTING } from "@/lib/dashboard-infrastructure";
+import { INFRASTRUCTURE_SETTING, infrastructurePublicSnapshot, parseInfrastructureSnapshot } from "@/lib/dashboard-infrastructure";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -32,7 +32,7 @@ export default async function HomePage() {
     <main className="shell">
       <Sidebar />
       <section className="main dashboard-main" id="dashboard">
-        <DashboardInfrastructure value={setting(INFRASTRUCTURE_SETTING)} />
+        <DashboardInfrastructure value={infrastructurePublicSnapshot(parseInfrastructureSnapshot(setting(INFRASTRUCTURE_SETTING)))} />
         <div className="topbar dashboard-topbar">
           <h1>Painel</h1>
           {currentUser && <div className="current-user">Usuario: <strong>{currentUser.name}</strong></div>}

@@ -41,6 +41,13 @@ function Donut({stores,kind}:{stores:StorePoint[];kind:"count"|"gross"}){
     {!complete&&<div className="dashboard-muted">Valor bruto incompleto</div>}
   </figure>;
 }
+function MarketplaceBreakdown({ml,sp}:{ml:string;sp:string}) {
+  return <div className="dashboard-breakdown">
+    <span className="dashboard-marketplace"><img src="/marketplaces/mercado-livre-mini.png" width="16" height="16" alt="" aria-hidden="true"/>Mercado Livre <b>{ml}</b></span>
+    <span aria-hidden="true">·</span>
+    <span className="dashboard-marketplace"><img src="/marketplaces/shopee-mini.webp" width="16" height="16" alt="" aria-hidden="true"/>Shopee <b>{sp}</b></span>
+  </div>;
+}
 function KpiRow({label,value,children,primary=false}:{label:string;value:string;children?:React.ReactNode;primary?:boolean}){
   return <div className={`dashboard-kpi-line${primary?" dashboard-kpi-dispatch":""}`}>
     <div className="dashboard-kpi-main"><span className="dashboard-kpi-label">{label}</span><strong className="dashboard-kpi-value">{value}</strong></div>
@@ -57,7 +64,7 @@ export function DashboardPerformance({sales}:{sales:Sales}){
         <h2>Quantidades</h2>
         <div className="dashboard-kpi-grid">
           <KpiRow label={dispatchLabel} value={qty(sales.dispatch.total.count)} primary>
-            <div className="dashboard-breakdown"><span>Mercado Livre <b>{qty(sales.dispatch.ml.count)}</b></span><span>·</span><span>Shopee <b>{qty(sales.dispatch.sp.count)}</b></span></div>
+            <MarketplaceBreakdown ml={qty(sales.dispatch.ml.count)} sp={qty(sales.dispatch.sp.count)}/>
           </KpiRow>
           <KpiRow label="Vendas do dia" value={qty(sales.day.count)}/>
           <KpiRow label="Vendas do mês" value={qty(sales.month.count)}>
@@ -70,7 +77,7 @@ export function DashboardPerformance({sales}:{sales:Sales}){
         <h2>Valores</h2>
         <div className="dashboard-kpi-grid">
           <KpiRow label={dispatchLabel} value={money(sales.dispatch.total.gross)} primary>
-            <div className="dashboard-breakdown"><span>Mercado Livre <b>{money(sales.dispatch.ml.gross)}</b></span><span>·</span><span>Shopee <b>{money(sales.dispatch.sp.gross)}</b></span></div>
+            <MarketplaceBreakdown ml={money(sales.dispatch.ml.gross)} sp={money(sales.dispatch.sp.gross)}/>
           </KpiRow>
           <KpiRow label="Vendas do dia" value={money(sales.day.gross)}/>
           <KpiRow label="Vendas do mês" value={money(sales.month.gross)}>

@@ -1,10 +1,22 @@
 {
   "schemaVersion": 1,
-  "base": "fd5c2f8a715302e6b61474a849989cd7d94a9e7a",
+  "base": "0ec5edc08a248fa13f1bf2d5e5321838105069f8",
   "files": [
+    ".env.example",
     ".smart-deploy-plan.json",
+    "app/api/dashboard/infrastructure/refresh/route.ts",
+    "app/components/dashboard-infrastructure.tsx",
+    "app/components/dashboard-performance.tsx",
     "app/globals.css",
-    "app/page.tsx"
+    "app/page.tsx",
+    "docs/gmud-dashboard.md",
+    "lib/dashboard-infrastructure-live.ts",
+    "lib/dashboard-infrastructure-refresh.ts",
+    "lib/dashboard-infrastructure.ts",
+    "scripts/dashboard-vps-metrics.py",
+    "tests/dashboard-infrastructure-live.test.ts",
+    "tests/dashboard-infrastructure-refresh.test.ts",
+    "tests/dashboard-metrics.test.ts"
   ],
   "dependenciesChanged": false
 }

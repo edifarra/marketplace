@@ -47,7 +47,7 @@ test("telemetry only shows measured and fresh values, including overflow",()=>{
  const snapshot=parseInfrastructureSnapshot(measured);
  assert.ok(snapshot);assert.equal(infrastructureStatus(snapshot,"Supabase","DB",now).color,"red");
  assert.equal(infrastructureStatus(snapshot,"VPS","CPU",now).percent,120);
- assert.equal(infrastructureStatus(snapshot,"VPS","CPU",new Date(+now+3600001)).percent,null);
+ assert.equal(infrastructureStatus(snapshot,"VPS","CPU",new Date(+now+4*60*60_000)).percent,null);
  assert.equal(infrastructureStatus(snapshot,"Vercel","FN",now).percent,null);
  assert.equal(parseInfrastructureSnapshot({version:1,metrics:{"Supabase.DB":{...measured.metrics["Supabase.DB"],limit:0}}}),null);
 });

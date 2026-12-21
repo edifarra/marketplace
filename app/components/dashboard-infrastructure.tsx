@@ -1,5 +1,6 @@
-import { Fragment } from "react";
-import { INFRA_GROUPS, infrastructureStatus, parseInfrastructureSnapshot } from "@/lib/dashboard-infrastructure";
+"use client";
+import { Fragment, useEffect, useState } from "react";
+import { INFRA_GROUPS, infrastructureStatus, parseInfrastructureSnapshot, infrastructureRefreshDue, infrastructureLastUpdate } from "@/lib/dashboard-infrastructure";
 
 function ProviderIcon({name}:{name:string}){
   return <svg viewBox="0 0 24 24" width="20" height="20" role="img" aria-label={name}>
@@ -11,7 +12,28 @@ function ProviderIcon({name}:{name:string}){
   </svg>;
 }
 export function DashboardInfrastructure({value}:{value:unknown}){
-  const snapshot=parseInfrastructureSnapshot(value);
+  const [snapshot,setSnapshot]=useState(()=>parseInfrastructureSnapshot(value));
+  const [loading,setLoading]=useState(false);
+  useEffect(()=>{
+    const incoming=parseInfrastructureSnapshot(value);
+    setSnapshot(incoming);
+    if(!infrastructureRefreshDue(incoming)){setLoading(false);return;}
+    let active=true;
+    setLoading(true);
+    fetch("/api/dashboard/infrastructure/refresh",{method:"POST",cache:"no-store",credentials:"same-origin"})
+      .then(async response=>{
+        if(!response.ok)return;
+        const next=parseInfrastructureSnapshot((await response.json()).snapshot);
+        if(active&&next)setSnapshot(next);
+      }).catch(()=>{/* Existing measurements remain visible. */})
+      .finally(()=>{if(active)setLoading(false);});
+    return ()=>{active=false;};
+  },[value]);
+  const lastUpdate=infrastructureLastUpdate(snapshot);
+  const updateLabel=lastUpdate?new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit"}).format(new Date(lastUpdate))+" às "+new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).format(new Date(lastUpdate)):null;
+  const total=INFRA_GROUPS.reduce((n,g)=>n+g.metrics.length,0);
+  const fresh=INFRA_GROUPS.reduce((n,g)=>n+g.metrics.filter(([id])=>infrastructureStatus(snapshot,g.provider,id).percent!==null).length,0);
+  const updating=loading||Boolean(snapshot?.attemptedAt&&(!snapshot.completedAt||Date.parse(snapshot.completedAt)<Date.parse(snapshot.attemptedAt))&&Date.now()-Date.parse(snapshot.attemptedAt)<60_000);
   return <div className="dashboard-infra" aria-label="Consumo de infraestrutura" tabIndex={0}>
     {INFRA_GROUPS.map((group,index)=><Fragment key={group.provider}>{index>0&&<span className="dashboard-infra-separator" aria-hidden="true">—</span>}
       <div className="dashboard-infra-group"><ProviderIcon name={group.provider}/>
@@ -23,5 +45,6 @@ export function DashboardInfrastructure({value}:{value:unknown}){
         })}
       </div>
     </Fragment>)}
+    <span className="dashboard-infra-updated" title={`${fresh} de ${total} indicadores com medição válida nas últimas 4 horas. Cada indicador informa a própria medição.`} aria-live="polite">{updating?"Atualizando…":updateLabel?`Última atualização ${updateLabel}${fresh<total?" (parcial)":""}`:"Sem atualização"}</span>
   </div>;
 }

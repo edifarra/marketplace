@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { infrastructureRefreshDue,infrastructureStatus,infrastructureLastUpdate,infrastructurePublicSnapshot,INFRASTRUCTURE_REFRESH_MS,type InfrastructureSnapshot } from "../lib/dashboard-infrastructure";
+import { refreshInfrastructure,type InfrastructureRow,type InfrastructureRefreshIO } from "../lib/dashboard-infrastructure-refresh";
+
+const base=new Date("2026-12-20T20:00:00Z");
+const metric=(at:Date,used=90)=>({used,limit:100,unit:"bytes",scope:"teste",observedAt:at.toISOString()});
+function storage(){
+  let row:InfrastructureRow|null=null,revision=0;
+  const io:Pick<InfrastructureRefreshIO,"read"|"compareAndSet">={
+    read:async()=>row?structuredClone(row):null,
+    compareAndSet:async(previous,next)=>{
+      if(JSON.stringify(previous)!==JSON.stringify(row))return null;
+      row={value:structuredClone(next),updated_at:String(++revision)};
+      return structuredClone(row);
+    }
+  };
+  return {...io,get:()=>row};
+}
+
+test("a burst of dashboard opens makes one provider collection; cached values last exactly four hours",async()=>{
+  const store=storage();let calls=0,now=base,release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const io={...store,now:()=>now,collect:async()=>{calls++;await gate;return {"Supabase.DB":metric(now)};}};
+  const requests=Array.from({length:20},()=>refreshInfrastructure(io));
+  await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(calls,1);
+  release();await Promise.all(requests);
+  now=new Date(+base+INFRASTRUCTURE_REFRESH_MS-1);
+  const cached=await refreshInfrastructure(io);
+  assert.equal(calls,1);assert.equal(infrastructureStatus(cached,"Supabase","DB",now).percent,90);
+  assert.equal(infrastructureRefreshDue(cached,now),false);
+  now=new Date(+base+INFRASTRUCTURE_REFRESH_MS);
+  const updated=await refreshInfrastructure(io);
+  assert.equal(calls,2);assert.equal(infrastructureLastUpdate(updated),now.toISOString());
+  assert.equal(infrastructurePublicSnapshot(updated)?.refreshId,undefined);
+});
+test("provider failure does not reset the timestamp or retry on each access",async()=>{
+  const store=storage();let calls=0,now=base;
+  const first=await refreshInfrastructure({...store,now:()=>now,collect:async()=>({"Supabase.DB":metric(now)})});
+  now=new Date(+base+INFRASTRUCTURE_REFRESH_MS);
+  const failed=await refreshInfrastructure({...store,now:()=>now,collect:async()=>{calls++;throw new Error("provider unavailable");}});
+  assert.equal(infrastructureLastUpdate(failed),infrastructureLastUpdate(first));
+  assert.equal(infrastructureStatus(failed,"Supabase","DB",now).percent,null);
+  await refreshInfrastructure({...store,now:()=>now,collect:async()=>{calls++;return {};}});
+  assert.equal(calls,1);
+});
+test("CAS never overwrites a concurrent manual snapshot",async()=>{
+  const store=storage();
+  const manual:InfrastructureSnapshot={version:1,metrics:{"VPS.RAM":metric(new Date(+base+1),25)}};
+  const result=await refreshInfrastructure({...store,now:()=>base,collect:async()=>{
+    await store.compareAndSet(await store.read(),manual);return {"Supabase.DB":metric(base)};
+  }});
+  assert.deepEqual(result,manual);assert.deepEqual(store.get()?.value,manual);
+});
+test("expired billing periods remain unknown even with recent observations",()=>{
+  const snapshot:InfrastructureSnapshot={version:1,metrics:{"Supabase.LOG":{...metric(base),periodEnd:base.toISOString()}}};
+  assert.equal(infrastructureStatus(snapshot,"Supabase","LOG",base).percent,null);
+});

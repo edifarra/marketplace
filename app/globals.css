@@ -1936,3 +1936,8 @@ textarea {
   .dashboard-process-row { grid-template-columns:minmax(0,1fr); gap:12px; }
   .dashboard-process-control { width:100%; max-width:220px; }
 }
+
+/* Small existing marketplace marks and a single-line operational timestamp. */
+.dashboard-breakdown .dashboard-marketplace { display:inline-flex; align-items:center; gap:4px; }
+.dashboard-marketplace img { width:16px; height:16px; object-fit:contain; flex:none; }
+.dashboard-infra-updated { margin-left:auto; flex:none; font-weight:500; color:var(--muted); font-size:12px; }

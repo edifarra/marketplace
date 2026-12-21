@@ -6,7 +6,8 @@ export const INFRA_GROUPS = [
   { provider: "Cloudinary", metrics: [["CRD","Créditos"]] }
 ] as const;
 export type InfrastructureMetric = { used: number; limit: number; unit: string; scope: string; observedAt: string; periodEnd?: string };
-export type InfrastructureSnapshot = { version: 1; metrics: Record<string, InfrastructureMetric> };
+export const INFRASTRUCTURE_REFRESH_MS=4*60*60_000;
+export type InfrastructureSnapshot = { version: 1; metrics: Record<string, InfrastructureMetric>; attemptedAt?: string; completedAt?: string; refreshId?: string };
 const metricKeys = new Set(INFRA_GROUPS.flatMap(group=>group.metrics.map(([id])=>group.provider+"."+id)));
 export function parseInfrastructureSnapshot(value: unknown): InfrastructureSnapshot | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -20,12 +21,14 @@ export function parseInfrastructureSnapshot(value: unknown): InfrastructureSnaps
       (m.periodEnd!==undefined&&(typeof m.periodEnd!=="string"||!Number.isFinite(Date.parse(m.periodEnd)))))return null;
     metrics[key]={used:m.used,limit:m.limit,unit:m.unit,scope:m.scope,observedAt:m.observedAt,...(m.periodEnd?{periodEnd:m.periodEnd}:{})};
   }
-  return {version:1,metrics};
+  for(const date of [input.attemptedAt,input.completedAt])if(date!==undefined&&(typeof date!=="string"||!Number.isFinite(Date.parse(date))))return null;
+  if(input.refreshId!==undefined&&(typeof input.refreshId!=="string"||!/^[0-9a-f-]{36}$/.test(input.refreshId)))return null;
+  return {version:1,metrics,...(input.attemptedAt?{attemptedAt:input.attemptedAt}:{}),...(input.completedAt?{completedAt:input.completedAt}:{}),...(input.refreshId?{refreshId:input.refreshId}:{})};
 }
 export function infrastructureStatus(snapshot: InfrastructureSnapshot|null, provider:string, id:string, now=new Date()){
   const m=snapshot?.metrics[provider+"."+id];
   const age=m?+now-Date.parse(m.observedAt):Infinity;
-  const stale=age>(provider==="VPS"?60:48*60)*60_000||age< -60_000||(m?.periodEnd&&Date.parse(m.periodEnd)<=+now);
+  const stale=age>=INFRASTRUCTURE_REFRESH_MS||age< -60_000||(m?.periodEnd&&Date.parse(m.periodEnd)<=+now);
   if(!m||stale)return {percent:null,color:"unknown",metric:m,stale:Boolean(m)};
   const ratio=m.used/m.limit*100;
   return {percent:Math.round(ratio),color:ratio>=90?"red":ratio>=70?"yellow":ratio>=30?"green":"blue",metric:m,stale:false};
@@ -37,5 +40,26 @@ export function mergeInfrastructureSnapshots(previous:InfrastructureSnapshot, ne
   for (const [key,metric] of Object.entries(next.metrics)) {
     if (!metrics[key] || Date.parse(metric.observedAt)>Date.parse(metrics[key].observedAt)) metrics[key]=metric;
   }
-  return {version:1,metrics};
+  return {...previous,metrics};
+}
+
+/** At most one attempt per four hours, including failures. Manual snapshots
+ * without refresh metadata can avoid another collection when fully fresh. */
+export function infrastructureRefreshDue(snapshot:InfrastructureSnapshot|null,now=new Date()){
+  if(!snapshot)return true;
+  const elapsed=snapshot.attemptedAt?+now-Date.parse(snapshot.attemptedAt):Infinity;
+  if(elapsed>=-60_000&&elapsed<INFRASTRUCTURE_REFRESH_MS)return false;
+  return [...metricKeys].some(key=>{
+    const [provider,id]=key.split(".");
+    return infrastructureStatus(snapshot,provider,id,now).percent===null;
+  });
+}
+export function infrastructureLastUpdate(snapshot:InfrastructureSnapshot|null){
+  const timestamps=Object.values(snapshot?.metrics??{}).map(m=>Date.parse(m.observedAt)).filter(Number.isFinite);
+  return timestamps.length?new Date(Math.max(...timestamps)).toISOString():null;
+}
+export function infrastructurePublicSnapshot(snapshot:InfrastructureSnapshot|null):InfrastructureSnapshot|null{
+  if(!snapshot)return null;
+  const {refreshId:_,...safe}=snapshot;
+  return safe;
 }

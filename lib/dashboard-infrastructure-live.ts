@@ -86,7 +86,7 @@ export async function collectSupabaseInfrastructure(env:Env,request:typeof fetch
   const [subscription,organization,db]=await Promise.all([
     billingToken?checked(checks,"Supabase.billing",()=>api(request,endpoint("/v2/organizations/"+slug+"/billing/subscription"),billingToken)):null,
     orgToken?checked(checks,"Supabase.organization",()=>api(request,endpoint("/v1/organizations/"+slug),orgToken)):null,
-    checked(checks,"Supabase.database",()=>api(request,endpoint("/v1/projects/"+ref+"/database/query/read-only"),token,{query:"select pg_catalog.pg_database_size(pg_catalog.current_database())::bigint as db_bytes"}))
+    checked(checks,"Supabase.database",()=>api(request,endpoint("/v1/projects/"+ref+"/database/query/read-only"),token,{query:"select pg_catalog.sum(pg_catalog.pg_database_size(datname))::bigint as db_bytes from pg_catalog.pg_database"}))
   ]);
   const billing=subscription?.data?.id===slug?subscription.data.attributes:null;
   const orgPlan=organization?.id===slug&&typeof organization?.plan==="string"?organization.plan:null;
@@ -97,11 +97,12 @@ export async function collectSupabaseInfrastructure(env:Env,request:typeof fetch
   // Never apply a Free quota to a conflicting or unverified plan.
   const plan=orgPlan&&billingPlan&&orgPlan!==billingPlan?null:orgPlan??billingPlan;
   const out:Metrics={},observedAt=now.toISOString();
-  // The current PostgreSQL database size is comparable to Free's documented 500 MB per-project limit.
+  // Include all databases in the project cluster, including system templates.
+  // This is the current instance size, not the organization's billing-cycle average.
   // A paid plan's disk quota is a different measure; do not mislabel it as database size.
   const size=Array.isArray(db)&&db.length===1?number(db[0]?.db_bytes):null;
   if(db&&size===null)checks["Supabase.database"]="invalid_response";
-  if(plan==="free"&&size!==null)out["Supabase.DB"]=metric(size,500_000_000,"bytes","Projeto Free · tamanho atual do banco",observedAt);
+  if(plan==="free"&&size!==null)out["Supabase.DB"]=metric(size,500_000_000,"bytes","Projeto Free · tamanho atual de todos os bancos da instância",observedAt);
   if(orgPlan&&billingPlan&&orgPlan!==billingPlan)return out;
   let start=new Date(billing?.billing_cycle?.start),periodEnd=new Date(billing?.billing_cycle?.end);
   const validCycle=()=>Number.isFinite(+start)&&Number.isFinite(+periodEnd)&&+start<+now&&+periodEnd>+now&&+now-+start<=60*86_400_000;

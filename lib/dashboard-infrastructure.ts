@@ -7,7 +7,7 @@ export const INFRA_GROUPS = [
 ] as const;
 export type InfrastructureMetric = { used: number; limit: number; unit: string; scope: string; observedAt: string; periodEnd?: string };
 export const INFRASTRUCTURE_REFRESH_MS=4*60*60_000;
-export const INFRASTRUCTURE_COLLECTOR_VERSION = 6;
+export const INFRASTRUCTURE_COLLECTOR_VERSION = 7;
 export const CLOUDINARY_PRIMARY_SCOPE = "Cloudinary principal";
 export type InfrastructureProvider = typeof INFRA_GROUPS[number]["provider"];
 export type InfrastructureProviderStatus = "not_configured" | "unavailable" | "partial" | "ok";

@@ -12,7 +12,7 @@ function sbFixture(missingCached=false){
     if(url.pathname===`/v1/projects/${ref}`)return Response.json({id:ref,organization_slug:slug});
     if(url.pathname.endsWith("billing/subscription"))return Response.json({data:{id:slug,attributes:{plan:{id:"free"},billing_cycle:{start,end},rates:[]}}});
     if(url.pathname.endsWith("/database/query/read-only")){
-      assert.deepEqual(JSON.parse(String(init?.body)),{query:"select pg_catalog.pg_database_size(pg_catalog.current_database())::bigint as db_bytes"});return Response.json([{db_bytes:456453267}]);
+      assert.deepEqual(JSON.parse(String(init?.body)),{query:"select pg_catalog.sum(pg_catalog.pg_database_size(datname))::bigint as db_bytes from pg_catalog.pg_database"});return Response.json([{db_bytes:472398645}]);
     }
     assert.equal(url.searchParams.get("project_refs"),null);assert.equal(url.searchParams.get("start_at"),new Date(start).toISOString());assert.equal(url.searchParams.get("end_at"),now.toISOString());
     const id=url.pathname.split("/").at(-1);
@@ -20,10 +20,12 @@ function sbFixture(missingCached=false){
   };
   return {urls,fetcher};
 }
-test("Supabase compares actual DB and organization billing-window log/egress with separate quotas",async()=>{
+test("Supabase compares total instance database size and organization billing-window log/egress with separate quotas",async()=>{
   const {urls,fetcher}=sbFixture();
   const data=await collectSupabaseInfrastructure(env,fetcher,now);
-  assert.equal(data["Supabase.DB"].used,456453267);assert.equal(data["Supabase.DB"].limit,500_000_000);
+  assert.equal(data["Supabase.DB"].used,457125011+7520783+7752851);assert.equal(data["Supabase.DB"].limit,500_000_000);
+  assert.match(data["Supabase.DB"].scope,/todos os bancos da instância/);
+  assert.equal(Math.round(data["Supabase.DB"].used/data["Supabase.DB"].limit*100),94);
   assert.equal(data["Supabase.LOG"].used,350_000_000);assert.equal(data["Supabase.LOG"].limit,1_000_000_000);
   assert.equal(data["Supabase.EGR"].used,5_000_000_000);assert.equal(data["Supabase.EGR"].limit,5_000_000_000);
   assert.equal(urls.length,5);assert.ok(urls.every(url=>!url.includes("logs_queried")));
@@ -54,7 +56,7 @@ test("separate scoped project and billing tokens are never interchangeable; HTTP
   return fetcher(input,init);
  },now,checks);
  assert.equal(result["Supabase.LOG"],undefined);
- assert.equal(result["Supabase.DB"].used,456453267);
+ assert.equal(result["Supabase.DB"].used,472398645);
  assert.equal(checks["Supabase.LOG"],"forbidden");
  assert.equal(checks["Supabase.billing"],"ok");
  assert.doesNotMatch(JSON.stringify(checks),/private provider error|fake-token/);
@@ -130,4 +132,16 @@ test("Supabase recovers DB independently after billing 403, and reads usage with
     return read(input,init);
   },clock);
   assert.deepEqual(wrongOrg,{});
+});
+
+test("a failed full-instance database measurement is not replaced by a partial estimate",async()=>{
+  const {fetcher}=sbFixture(),checks:import("../lib/dashboard-infrastructure").InfrastructureChecks={};
+  const result=await collectSupabaseInfrastructure(env,async(input,init)=>{
+    if(new URL(String(input)).pathname.endsWith("/database/query/read-only"))return new Response("provider permission error",{status:403});
+    return fetcher(input,init);
+  },now,checks);
+  assert.equal(result["Supabase.DB"],undefined);
+  assert.equal(checks["Supabase.database"],"forbidden");
+  assert.equal(result["Supabase.LOG"].used,350_000_000);
+  assert.equal(result["Supabase.EGR"].used,5_000_000_000);
 });

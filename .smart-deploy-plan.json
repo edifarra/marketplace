@@ -1,15 +1,12 @@
 {
   "schemaVersion": 1,
-  "base": "53567d5655315c2581ff8530379307cceedf03a0",
+  "base": "b6bdac4f24fa2302274ab5ad3477f6bf6e530e11",
   "files": [
-    ".env.example",
     ".smart-deploy-plan.json",
     "docs/gmud-dashboard.md",
     "lib/dashboard-infrastructure-live.ts",
     "lib/dashboard-infrastructure.ts",
-    "lib/dashboard-vercel-oidc.ts",
-    "tests/dashboard-infrastructure-live.test.ts",
-    "tests/dashboard-vercel-oidc.test.ts"
+    "tests/dashboard-infrastructure-live.test.ts"
   ],
   "dependenciesChanged": false
 }

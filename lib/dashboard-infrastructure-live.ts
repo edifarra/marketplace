@@ -1,4 +1,5 @@
 import { Client } from "ssh2";
+import { collectVercelInfrastructure,vercelOidcConfigured } from "./dashboard-vercel-oidc";
 import { CLOUDINARY_USAGE_KEYS,collectCloudinaryCredits,resolveCloudinaryUsageAccount,infrastructureHttpCode } from "./dashboard-infrastructure-collectors";
 import { INFRA_GROUPS,type InfrastructureCollection,type InfrastructureChecks,type InfrastructureCheckCode,type InfrastructureMetric,type InfrastructureProviderStatuses,type InfrastructureSnapshot } from "./dashboard-infrastructure";
 import type { supabaseAdmin } from "./supabase-admin";
@@ -12,7 +13,6 @@ function number(v:unknown){
   const n=typeof v==="string"&&/^\d+(?:\.\d+)?$/.test(v)?Number(v):v;
   return nonnegative(n)?n:null;
 }
-const normalized=(v:unknown)=>typeof v==="string"?v.toLowerCase().replace(/[^a-z0-9]/g,""):"";
 const metric=(used:number,limit:number,unit:string,scope:string,observedAt:string,periodEnd?:string):InfrastructureMetric=>({used,limit,unit,scope,observedAt,...(periodEnd?{periodEnd}:{})});
 function greatest(metrics:InfrastructureMetric[]){return metrics.reduce((a,b)=>a.used/a.limit>=b.used/b.limit?a:b);}
 async function boundedText(response:Response,maxBytes=4_000_000){
@@ -140,63 +140,6 @@ export async function collectSupabaseInfrastructure(env:Env,request:typeof fetch
   return out;
 }
 
-const VERCEL_TEAM="team_A9TQojzKRvDs6VvK1ZAhtc2s";
-const VERCEL_METERS=[
-  {id:"transfer",names:["fastdatatransfer"],label:"Fast Data Transfer",unit:"GB",limit:100},
-  {id:"origin",names:["fastorigintransfer"],label:"Fast Origin Transfer",unit:"GB",limit:10},
-  {id:"functions",names:["functioninvocations"],label:"Function Invocations",unit:"invocações",limit:1_000_000},
-  {id:"cpu",names:["fluidactivecpu","activecpu"],label:"Active CPU",unit:"horas CPU",limit:4},
-  {id:"memory",names:["fluidprovisionedmemory","provisionedmemory"],label:"Provisioned Memory",unit:"GB-horas",limit:360}
-] as const;
-function vercelQuantity(row:Json,id:string){
-  const value=number(row.ConsumedQuantity),unit=normalized(row.ConsumedUnit);
-  if(value===null)return null;
-  if(id==="transfer"||id==="origin")return unit==="gigabytes"||unit==="gb"?value:unit==="megabytes"||unit==="mb"?value/1000:unit==="bytes"?value/1e9:null;
-  if(id==="functions")return ["invocations","requests","count"].includes(unit)?value:null;
-  if(id==="cpu")return ["hours","hour","cpuhours","cpuhrs"].includes(unit)?value:["seconds","cpuseconds"].includes(unit)?value/3600:null;
-  if(id==="memory")return ["gbhours","gigabytehours","gbhrs"].includes(unit)?value:["gbseconds","gigabyteseconds"].includes(unit)?value/3600:null;
-  return null;
-}
-export function parseVercelCharges(text:string,now:Date,from:Date,to:Date):Metrics{
-  if(!text.trim())return {};
-  const values=new Map<string,number>();const invalid=new Set<string>();
-  for(const line of text.trim().split(/\r?\n/)){
-    let row:Json;try{row=JSON.parse(line);}catch{return {};}
-    const name=normalized(row.ChargeDescription);
-    const m=VERCEL_METERS.find(item=>(item.names as readonly string[]).includes(name));
-    if(!m||row.ChargeCategory!=="Usage")continue;
-    const value=vercelQuantity(row,m.id),start=Date.parse(row.ChargePeriodStart),end=Date.parse(row.ChargePeriodEnd);
-    if((row.SubAccountId??row.BillingAccountId)!==VERCEL_TEAM||!Number.isFinite(start)||!Number.isFinite(end)||start<+from||end>+to||end<=start||value===null){invalid.add(m.id);continue;}
-    values.set(m.id,(values.get(m.id)??0)+value);
-  }
-  const observedAt=now.toISOString(),window="Conta Hobby · 30 dias completos (FOCUS) até "+to.toISOString().slice(0,10);
-  const measurements=new Map<string,InfrastructureMetric>();
-  for(const m of VERCEL_METERS)if(values.has(m.id)&&!invalid.has(m.id))measurements.set(m.id,metric(values.get(m.id)!,m.limit,m.unit,window+" · "+m.label,observedAt));
-  const out:Metrics={};
-  if(measurements.has("transfer")&&measurements.has("origin"))out["Vercel.TRF"]=greatest([measurements.get("transfer")!,measurements.get("origin")!]);
-  if(measurements.has("functions"))out["Vercel.FN"]=measurements.get("functions")!;
-  if(measurements.has("cpu")&&measurements.has("memory"))out["Vercel.EXE"]=greatest([measurements.get("cpu")!,measurements.get("memory")!]);
-  return out;
-}
-function pacificMidnight(date:Date){
-  const fmt=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"});
-  const parts=fmt.formatToParts(date),get=(t:string)=>Number(parts.find(p=>p.type===t)?.value);
-  const utc=Date.UTC(get("year"),get("month")-1,get("day"));
-  return [7,8].map(h=>new Date(utc+h*3600000)).find(d=>new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",hour:"numeric",hourCycle:"h23"}).format(d)==="00")!;
-}
-export async function collectVercelInfrastructure(env:Env,request:typeof fetch=fetch,now=new Date()):Promise<Metrics>{
-  const token=env.DASHBOARD_VERCEL_TOKEN;if(!token)return {};
-  const team=await tryValue(()=>api(request,new URL("/v2/teams/"+VERCEL_TEAM,"https://api.vercel.com"),token));
-  if(team?.id!==VERCEL_TEAM||team?.billing?.plan!=="hobby")return {};
-  // Exact previous 30 full Pacific civil days; daily FOCUS rows may omit zero-use meters.
-  const to=pacificMidnight(now),from=pacificMidnight(new Date(+to-30*86400000+12*3600000));
-  if(!to||!from)return {};
-  const url=new URL("/v1/billing/charges","https://api.vercel.com");
-  url.searchParams.set("teamId",VERCEL_TEAM);url.searchParams.set("from",from.toISOString());url.searchParams.set("to",to.toISOString());
-  const response=await request(url,{method:"GET",headers:{Authorization:"Bearer "+token},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15_000)});
-  return parseVercelCharges(await boundedText(response),now,from,to);
-}
-
 /** Only the dedicated read-only user/key may execute the fixed monitoring command.
  * No shell input from the browser, no reuse of the image-storage key or deploy credentials. */
 export function parseVpsMeasurement(value:Json,now=new Date()):Metrics{
@@ -239,7 +182,7 @@ export async function collectInfrastructure(db:ReturnType<typeof supabaseAdmin>,
   const checks:InfrastructureChecks={};
   const jobs=[
     {configured:Boolean(env.DASHBOARD_SUPABASE_TOKEN && (env.DASHBOARD_SUPABASE_BILLING_TOKEN||env.DASHBOARD_SUPABASE_ORG_READ_TOKEN) && projectRef(env)),run:()=>collectSupabaseInfrastructure(env,fetch,new Date(),checks)},
-    {configured:Boolean(env.DASHBOARD_VERCEL_TOKEN),run:()=>collectVercelInfrastructure(env)},
+    {configured:vercelOidcConfigured(env),run:()=>collectVercelInfrastructure(env,fetch,new Date(),checks)},
     {configured:Boolean(env.DASHBOARD_VPS_HOST && env.DASHBOARD_VPS_USER && env.DASHBOARD_VPS_KEY_BASE64 && env.DASHBOARD_VPS_HOST_SHA256),run:()=>collectVpsInfrastructure(env)},
     {configured:true,run:async()=>{
       const {data,error}=await db.from("settings").select("key,value").in("key",CLOUDINARY_USAGE_KEYS);

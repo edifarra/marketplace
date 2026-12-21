@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectInfrastructure,collectSupabaseInfrastructure,collectVercelInfrastructure,parseVercelCharges,parseVpsMeasurement } from "../lib/dashboard-infrastructure-live";
+import { collectInfrastructure,collectSupabaseInfrastructure,parseVpsMeasurement } from "../lib/dashboard-infrastructure-live";
 const now=new Date("2026-12-20T20:15:00Z"),ref="ukfefrdaivqzxeeknmqr",slug="test-org";
 const env={NEXT_PUBLIC_SUPABASE_URL:`https://${ref}.supabase.co`,DASHBOARD_SUPABASE_TOKEN:"fake-token",DASHBOARD_SUPABASE_BILLING_TOKEN:"fake-billing-token"};
 const start="2026-12-01T00:00:00Z",end="2027-01-01T00:00:00Z";
@@ -31,30 +31,9 @@ test("Supabase compares actual DB and organization billing-window log/egress wit
   const incomplete=await collectSupabaseInfrastructure(env,sbFixture(true).fetcher,now);
   assert.equal(incomplete["Supabase.EGR"],undefined);
 });
-test("missing credentials never call Supabase/Vercel; unsupported billing never creates false zeros",async()=>{
+test("missing credentials never call Supabase",async()=>{
   const unexpected:typeof fetch=async()=>{throw new Error("not expected");};
   assert.deepEqual(await collectSupabaseInfrastructure({},unexpected,now),{});
-  assert.deepEqual(await collectVercelInfrastructure({},unexpected,now),{});
-  assert.deepEqual(parseVercelCharges("",now,new Date("2026-11-20"),now),{});
-});
-test("Vercel FOCUS aggregates team usage and compares distinct transfer and execution quotas; absent meter stays gray",async()=>{
-  const team="team_A9TQojzKRvDs6VvK1ZAhtc2s";
-  const from=new Date("2026-11-20T08:00:00Z"),to=new Date("2026-12-20T08:00:00Z");
-  const record=(ChargeDescription:string,ConsumedQuantity:string,ConsumedUnit:string)=>JSON.stringify({ChargeCategory:"Usage",ChargeDescription,ConsumedQuantity,ConsumedUnit,SubAccountId:team,ChargePeriodStart:"2026-12-19T08:00:00Z",ChargePeriodEnd:to.toISOString()});
-  const rows=[
-    record("Fast Data Transfer","10","GB"),record("Fast Origin Transfer","3","GB"),record("Function Invocations","12345","Invocations"),record("Fluid Active CPU","2","Hours"),record("Fluid Provisioned Memory","90","GB-hours")
-  ];
-  const metrics=parseVercelCharges(rows.join("\n"),now,from,to);
-  assert.equal(metrics["Vercel.TRF"].used,3);assert.equal(metrics["Vercel.FN"].used,12345);assert.equal(metrics["Vercel.EXE"].used,2);
-  assert.equal(parseVercelCharges(rows.slice(0,-1).join("\n"),now,from,to)["Vercel.EXE"],undefined);
-  const requests:string[]=[];
-  const live=await collectVercelInfrastructure({DASHBOARD_VERCEL_TOKEN:"fake"},async input=>{
-    const url=new URL(String(input));requests.push(url.pathname);
-    assert.equal(url.origin,"https://api.vercel.com");
-    if(url.pathname.startsWith("/v2/teams"))return Response.json({id:team,billing:{plan:"hobby"}});
-    assert.equal(url.searchParams.get("from"),from.toISOString());assert.equal(url.searchParams.get("to"),to.toISOString());return new Response(rows.join("\n"));
-  },now);
-  assert.deepEqual(live,metrics);assert.equal(requests.length,2);
 });
 test("VPS accepts only bounded numeric CPU, RAM and disk observations; rejects impossible usage",()=>{
   const result=parseVpsMeasurement({SSD:{used:90,limit:100},RAM:{used:20,limit:100},CPU:{used:120,limit:100},secret:"forbidden"},now);

@@ -7,12 +7,12 @@ export const INFRA_GROUPS = [
 ] as const;
 export type InfrastructureMetric = { used: number; limit: number; unit: string; scope: string; observedAt: string; periodEnd?: string };
 export const INFRASTRUCTURE_REFRESH_MS=4*60*60_000;
-export const INFRASTRUCTURE_COLLECTOR_VERSION = 5;
+export const INFRASTRUCTURE_COLLECTOR_VERSION = 6;
 export const CLOUDINARY_PRIMARY_SCOPE = "Cloudinary principal";
 export type InfrastructureProvider = typeof INFRA_GROUPS[number]["provider"];
 export type InfrastructureProviderStatus = "not_configured" | "unavailable" | "partial" | "ok";
 export type InfrastructureProviderStatuses = Partial<Record<InfrastructureProvider, InfrastructureProviderStatus>>;
-const INFRASTRUCTURE_CHECK_KEYS = ["Supabase.project","Supabase.database","Supabase.organization","Supabase.billing","Supabase.LOG","Supabase.EGR","Cloudinary.config","Cloudinary.principal"] as const;
+const INFRASTRUCTURE_CHECK_KEYS = ["Supabase.project","Supabase.database","Supabase.organization","Supabase.billing","Supabase.LOG","Supabase.EGR","Cloudinary.config","Cloudinary.principal","Vercel.oidc","Vercel.team","Vercel.pricing","Vercel.fast-data-transfer","Vercel.fast-origin-transfer","Vercel.function-invocations","Vercel.active-cpu","Vercel.provisioned-memory"] as const;
 const INFRASTRUCTURE_CHECK_CODES = ["ok","not_configured","invalid_config","unauthorized","forbidden","rate_limited","http_error","network_error","invalid_response"] as const;
 export type InfrastructureCheckCode = typeof INFRASTRUCTURE_CHECK_CODES[number];
 export type InfrastructureChecks = Partial<Record<typeof INFRASTRUCTURE_CHECK_KEYS[number], InfrastructureCheckCode>>;

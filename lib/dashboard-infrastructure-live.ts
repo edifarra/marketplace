@@ -63,48 +63,78 @@ function meterSummary(payload:Json,id:string,start:Date,end:Date){
   return a.summary;
 }
 
+/** Monthly billing anchor confirmed in the organization usage UI. The fallback
+ * is a UTC calendar-date window (not a claim that the provider returned an exact timestamp).
+ * Only use it for a confirmed Free plan and an explicitly configured day. */
+function freeCalendarCycle(day:string|undefined,now:Date){
+  if(!day||!/^([1-9]|[12][0-9]|3[01])$/.test(day))return null;
+  const anchor=Number(day),year=now.getUTCFullYear(),month=now.getUTCMonth();
+  const boundary=(offset:number)=>new Date(Date.UTC(year,month+offset,Math.min(anchor,new Date(Date.UTC(year,month+offset+1,0)).getUTCDate())));
+  const offset=+now>=+boundary(0)?0:-1;
+  return {start:boundary(offset),end:boundary(offset+1)};
+}
 /** Management API: organization billing window/quotas, not log queries or per-project egress. */
 export async function collectSupabaseInfrastructure(env:Env,request:typeof fetch=fetch,now=new Date(),checks:InfrastructureChecks={}):Promise<Metrics>{
   const token=env.DASHBOARD_SUPABASE_TOKEN,ref=projectRef(env);
-  const billingToken=env.DASHBOARD_SUPABASE_BILLING_TOKEN;
+  const billingToken=env.DASHBOARD_SUPABASE_BILLING_TOKEN,orgToken=env.DASHBOARD_SUPABASE_ORG_READ_TOKEN;
   if(!token||!ref){checks["Supabase.project"]="not_configured";return {};}
-  if(!billingToken){checks["Supabase.billing"]="not_configured";return {};}
+  if(!billingToken&&!orgToken){checks["Supabase.billing"]="not_configured";return {};}
   const endpoint=(path:string)=>new URL(path,"https://api.supabase.com");
   const project=await checked(checks,"Supabase.project",()=>api(request,endpoint("/v1/projects/"+ref),token));
   const slug=project?.organization_slug??project?.organization_id;
   if(project?.id!==ref||typeof slug!=="string"||!/^[a-zA-Z0-9_-]+$/.test(slug)){if(project)checks["Supabase.project"]="invalid_response";return {};}
-  const [subscription,db]=await Promise.all([
-    checked(checks,"Supabase.billing",()=>api(request,endpoint("/v2/organizations/"+slug+"/billing/subscription"),billingToken)),
+  const [subscription,organization,db]=await Promise.all([
+    billingToken?checked(checks,"Supabase.billing",()=>api(request,endpoint("/v2/organizations/"+slug+"/billing/subscription"),billingToken)):null,
+    orgToken?checked(checks,"Supabase.organization",()=>api(request,endpoint("/v1/organizations/"+slug),orgToken)):null,
     checked(checks,"Supabase.database",()=>api(request,endpoint("/v1/projects/"+ref+"/database/query/read-only"),token,{query:"select pg_catalog.pg_database_size(pg_catalog.current_database())::bigint as db_bytes"}))
   ]);
   const billing=subscription?.data?.id===slug?subscription.data.attributes:null;
-  const plan=billing?.plan?.id;
+  const orgPlan=organization?.id===slug&&typeof organization?.plan==="string"?organization.plan:null;
+  if(organization&&!orgPlan)checks["Supabase.organization"]="invalid_response";
+  if(!billingToken)checks["Supabase.billing"]="not_configured";
   if(subscription&&!billing)checks["Supabase.billing"]="invalid_response";
+  const billingPlan=billing?.plan?.id;
+  // Never apply a Free quota to a conflicting or unverified plan.
+  const plan=orgPlan&&billingPlan&&orgPlan!==billingPlan?null:orgPlan??billingPlan;
   const out:Metrics={},observedAt=now.toISOString();
   // The current PostgreSQL database size is comparable to Free's documented 500 MB per-project limit.
   // A paid plan's disk quota is a different measure; do not mislabel it as database size.
   const size=Array.isArray(db)&&db.length===1?number(db[0]?.db_bytes):null;
   if(db&&size===null)checks["Supabase.database"]="invalid_response";
   if(plan==="free"&&size!==null)out["Supabase.DB"]=metric(size,500_000_000,"bytes","Projeto Free · tamanho atual do banco",observedAt);
-  const start=new Date(billing?.billing_cycle?.start),periodEnd=new Date(billing?.billing_cycle?.end);
-  if(!Number.isFinite(+start)||!Number.isFinite(+periodEnd)||+start>=+now||+periodEnd<=+now||+now-+start>60*86_400_000){if(billing)checks["Supabase.billing"]="invalid_response";return out;}
+  if(orgPlan&&billingPlan&&orgPlan!==billingPlan)return out;
+  let start=new Date(billing?.billing_cycle?.start),periodEnd=new Date(billing?.billing_cycle?.end);
+  const validCycle=()=>Number.isFinite(+start)&&Number.isFinite(+periodEnd)&&+start<+now&&+periodEnd>+now&&+now-+start<=60*86_400_000;
+  let calendarFallback=false;
+  if(!validCycle()){
+    if(billing)checks["Supabase.billing"]="invalid_response";
+    const fallback=plan==="free"&&orgPlan==="free"?freeCalendarCycle(env.DASHBOARD_SUPABASE_FREE_CYCLE_DAY,now):null;
+    if(!fallback)return out;
+    start=fallback.start;periodEnd=fallback.end;calendarFallback=true;
+    if(!validCycle())return out;
+  }
+  const meterToken=orgToken??billingToken;
+  if(!meterToken)return out;
+  const windowLabel=calendarFallback?"ciclo por datas UTC (dia confirmado no painel)":"ciclo vigente";
   const getMeter=(id:string)=>{
     const url=endpoint("/v2/organizations/"+slug+"/usage/meters/"+id);
     url.searchParams.set("start_at",start.toISOString());url.searchParams.set("end_at",observedAt);
-    return checked(checks,id==="logs_ingested"?"Supabase.LOG":"Supabase.EGR",()=>api(request,url,billingToken));
+    return checked(checks,id==="logs_ingested"?"Supabase.LOG":"Supabase.EGR",()=>api(request,url,meterToken));
   };
   const [logs,egress]=await Promise.all([getMeter("logs_ingested"),getMeter("egress")]);
   const logSummary=logs&&meterSummary(logs,"logs_ingested",start,now);
   const logLimit=quota(billing?.rates,"logs_ingested",null,"organization")??(plan==="free"?1_000_000_000:null);
-  if(logSummary&&nonnegative(logSummary.quantity)&&logLimit)out["Supabase.LOG"]=metric(logSummary.quantity,logLimit,"bytes","Organização · Logs Ingest no ciclo vigente",observedAt,periodEnd.toISOString());
+  if(logSummary&&nonnegative(logSummary.quantity)&&logLimit)out["Supabase.LOG"]=metric(logSummary.quantity,logLimit,"bytes","Organização · Logs Ingest no "+windowLabel,observedAt,periodEnd.toISOString());
   const egressSummary=egress&&meterSummary(egress,"egress",start,now);
   const variants:InfrastructureMetric[]=[];
   if(Array.isArray(egressSummary?.variants))for(const variant of ["uncached","cached"]){
     const matching=egressSummary.variants.filter((v:Json)=>v.variant===variant);
     const limit=quota(billing?.rates,"egress",variant,"organization")??(plan==="free"?5_000_000_000:null);
-    if(matching.length===1&&nonnegative(matching[0].quantity)&&limit)variants.push(metric(matching[0].quantity,limit,"bytes","Organização · "+(variant==="uncached"?"egress sem cache":"egress com cache")+" (maior proporção no ciclo)",observedAt,periodEnd.toISOString()));
+    if(matching.length===1&&nonnegative(matching[0].quantity)&&limit)variants.push(metric(matching[0].quantity,limit,"bytes","Organização · "+(variant==="uncached"?"egress sem cache":"egress com cache")+" (maior proporção no "+windowLabel+")",observedAt,periodEnd.toISOString()));
   }
-  if(variants.length===2)out["Supabase.EGR"]=greatest(variants);
+  // The documented meter can omit a zero-use variant. Accept the single
+  // explicit variant only when it accounts for the complete validated total.
+  if(variants.length===2||(variants.length===1&&nonnegative(egressSummary?.quantity)&&variants[0].used===egressSummary.quantity))out["Supabase.EGR"]=greatest(variants);
   if(logs&&!out["Supabase.LOG"])checks["Supabase.LOG"]="invalid_response";
   if(egress&&!out["Supabase.EGR"])checks["Supabase.EGR"]="invalid_response";
   return out;
@@ -208,7 +238,7 @@ export async function collectVpsInfrastructure(env:Env):Promise<Metrics>{
 export async function collectInfrastructure(db:ReturnType<typeof supabaseAdmin>,env:Env=process.env):Promise<InfrastructureCollection>{
   const checks:InfrastructureChecks={};
   const jobs=[
-    {configured:Boolean(env.DASHBOARD_SUPABASE_TOKEN && env.DASHBOARD_SUPABASE_BILLING_TOKEN && projectRef(env)),run:()=>collectSupabaseInfrastructure(env,fetch,new Date(),checks)},
+    {configured:Boolean(env.DASHBOARD_SUPABASE_TOKEN && (env.DASHBOARD_SUPABASE_BILLING_TOKEN||env.DASHBOARD_SUPABASE_ORG_READ_TOKEN) && projectRef(env)),run:()=>collectSupabaseInfrastructure(env,fetch,new Date(),checks)},
     {configured:Boolean(env.DASHBOARD_VERCEL_TOKEN),run:()=>collectVercelInfrastructure(env)},
     {configured:Boolean(env.DASHBOARD_VPS_HOST && env.DASHBOARD_VPS_USER && env.DASHBOARD_VPS_KEY_BASE64 && env.DASHBOARD_VPS_HOST_SHA256),run:()=>collectVpsInfrastructure(env)},
     {configured:true,run:async()=>{

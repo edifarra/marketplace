@@ -1,19 +1,13 @@
 {
   "schemaVersion": 1,
-  "base": "344ffbd602488c789c3fb196733ea4cc4d18336f",
+  "base": "a091b2be2a293a20b328ee98a92b79bf6393fc1b",
   "files": [
     ".env.example",
     ".smart-deploy-plan.json",
-    "app/components/dashboard-infrastructure.tsx",
     "docs/gmud-dashboard.md",
-    "lib/dashboard-infrastructure-collectors.ts",
     "lib/dashboard-infrastructure-live.ts",
-    "lib/dashboard-infrastructure-refresh.ts",
     "lib/dashboard-infrastructure.ts",
-    "scripts/dashboard-infrastructure-snapshot.ts",
-    "tests/dashboard-infrastructure-collectors.test.ts",
-    "tests/dashboard-infrastructure-live.test.ts",
-    "tests/dashboard-infrastructure-refresh.test.ts"
+    "tests/dashboard-infrastructure-live.test.ts"
   ],
   "dependenciesChanged": false
 }

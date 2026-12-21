@@ -110,3 +110,45 @@ test("live Cloudinary collection reads only principal settings and makes one pri
   assert.equal(result.metrics["Cloudinary.CRD"].scope,"Cloudinary principal");
   assert.deepEqual(result.checks,{"Cloudinary.config":"ok","Cloudinary.principal":"ok"});
 });
+
+test("Supabase recovers DB independently after billing 403, and reads usage with the restricted organization token",async()=>{
+  const checks:import("../lib/dashboard-infrastructure").InfrastructureChecks={};
+  const clock=new Date("2026-12-21T13:15:00Z");
+  const scoped={...env,DASHBOARD_SUPABASE_ORG_READ_TOKEN:"fake-org-token",DASHBOARD_SUPABASE_FREE_CYCLE_DAY:"21"};
+  const requests:string[]=[];
+  const read:typeof fetch=async(input,init)=>{
+    const url=new URL(String(input));requests.push(url.pathname);
+    const auth=(init?.headers as Record<string,string>).Authorization;
+    if(url.pathname===`/v1/projects/${ref}`){assert.equal(auth,"Bearer fake-token");return Response.json({id:ref,organization_slug:slug});}
+    if(url.pathname===`/v1/organizations/${slug}`){assert.equal(auth,"Bearer fake-org-token");return Response.json({id:slug,plan:"free"});}
+    if(url.pathname.endsWith("/billing/subscription")){assert.equal(auth,"Bearer fake-billing-token");return new Response("private provider error",{status:403});}
+    if(url.pathname.endsWith("/database/query/read-only")){assert.equal(auth,"Bearer fake-token");return Response.json([{db_bytes:"472000000"}]);}
+    assert.equal(auth,"Bearer fake-org-token");
+    assert.equal(url.searchParams.get("start_at"),"2026-12-21T00:00:00.000Z");
+    assert.equal(url.searchParams.get("end_at"),clock.toISOString());
+    const id=url.pathname.split("/").at(-1);
+    return Response.json({data:{id,attributes:{start_at:"2026-12-21T00:00:00Z",end_at:"2026-12-21T14:00:00Z",aggregation:"sum",summary:id==="logs_ingested"?{quantity:6000000}:{quantity:78000000,variants:[{variant:"uncached",quantity:78000000}]}}}});
+  };
+  const result=await collectSupabaseInfrastructure(scoped,read,clock,checks);
+  assert.equal(checks["Supabase.billing"],"forbidden");
+  assert.equal(checks["Supabase.organization"],"ok");
+  assert.equal(checks["Supabase.LOG"],"ok");
+  assert.equal(checks["Supabase.EGR"],"ok");
+  assert.equal(result["Supabase.DB"].used,472000000);
+  assert.equal(result["Supabase.LOG"].used,6000000);
+  assert.equal(result["Supabase.EGR"].used,78000000);
+  assert.equal(result["Supabase.LOG"].periodEnd,"2027-01-21T00:00:00.000Z");
+  assert.match(result["Supabase.EGR"].scope,/datas UTC/);
+  assert.equal(requests.length,6);
+  assert.doesNotMatch(JSON.stringify({checks,result}),/private provider error|fake-org-token/);
+  requests.length=0;
+  const noAnchor=await collectSupabaseInfrastructure({...scoped,DASHBOARD_SUPABASE_FREE_CYCLE_DAY:undefined},read,clock);
+  assert.deepEqual(Object.keys(noAnchor),["Supabase.DB"]);
+  assert.equal(requests.length,4);
+  requests.length=0;
+  const wrongOrg=await collectSupabaseInfrastructure(scoped,async(input,init)=>{
+    if(new URL(String(input)).pathname===`/v1/organizations/${slug}`)return Response.json({id:"other-org",plan:"free"});
+    return read(input,init);
+  },clock);
+  assert.deepEqual(wrongOrg,{});
+});

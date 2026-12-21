@@ -1,18 +1,10 @@
 {
   "schemaVersion": 1,
-  "base": "4f8bdb220a55640877ae0894d514ea3868bdf935",
+  "base": "fd5c2f8a715302e6b61474a849989cd7d94a9e7a",
   "files": [
     ".smart-deploy-plan.json",
-    "app/components/dashboard-dispatch-refresh.tsx",
-    "app/components/dashboard-performance.tsx",
     "app/globals.css",
-    "docs/gmud-dashboard.md",
-    "lib/dashboard-data.ts",
-    "lib/dashboard-dispatch.ts",
-    "lib/dashboard-finance.ts",
-    "lib/dashboard-metrics.ts",
-    "tests/dashboard-dispatch.test.ts",
-    "tests/dashboard-finance.test.ts"
+    "app/page.tsx"
   ],
   "dependenciesChanged": false
 }

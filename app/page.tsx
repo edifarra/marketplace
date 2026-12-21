@@ -44,7 +44,7 @@ export default async function HomePage() {
             <div className="dashboard-process-control">
               {driveNeedsReconnect?<a className="secondary link-button pipeline-review-drive" href="/configuracoes/google-drive">Revisar GoogleDrive</a>:<DashboardImportButton disabled={!driveConfigured}/>}
             </div>
-            <div className="dashboard-process-details">
+            <div className="dashboard-process-details dashboard-process-import-logs">
               <div className="dashboard-process-step">
                 <div className="pipeline-step-name">{driveNeedsAttention&&<span className="pipeline-attention" role="img" aria-label="Atenção" title="A conexão ou a última execução do Google Drive precisa ser verificada">!</span>}
                   <strong>Google Drive</strong>

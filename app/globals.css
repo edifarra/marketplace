@@ -1735,7 +1735,23 @@ textarea {
 .dashboard-bar-value { font-size:11px; font-weight:700; fill:#344054; }.dashboard-comparable { font-size:9px; font-weight:700; fill:#995c19; paint-order:stroke; stroke:#fff; stroke-width:2px; }.dashboard-chart-month { font-size:11px; fill:#667085; }
 .dashboard-donut { text-align:center; padding-top:5px; }.dashboard-donut-svg { width:100%; max-width:240px; display:block; margin:auto; }.dashboard-donut-total { font-weight:750; font-size:19px; fill:#192b45; }
 .dashboard-store-legend { display:flex; justify-content:center; flex-wrap:wrap; gap:7px 16px; font-size:11px; color:#475467; margin:0 auto; }.dashboard-store-legend span { display:flex; align-items:center; gap:5px; }.dashboard-store-legend i { width:9px; height:9px; display:block; border-radius:50%; }
-.dashboard-process-row { display:grid; grid-template-columns:minmax(135px, 200px) minmax(0,1fr); gap:14px; align-items:start; padding:10px 0; }.dashboard-process-row+.dashboard-process-row { border-top:1px solid #edf1f6; }.dashboard-process-control { display:flex; flex-direction:column; gap:5px; }.dashboard-process-control .progress-action { align-items:start; }.dashboard-process-details { font-size:12px; min-width:0; }.dashboard-process-step+.dashboard-process-step { margin-top:8px; }.dashboard-process-details .pipeline-result { max-width:none; margin-top:3px; }.dashboard-process-details .pipeline-step-name { flex-wrap:wrap; gap:5px; }.dashboard-process-details .status { font-size:11px; }.dashboard-processes h2 { margin-bottom:2px; }
+/* Both rows share a bounded control column; workflow messages cannot overflow the buttons. */
+.dashboard-process-row { display:grid; grid-template-columns:220px minmax(0,1fr); gap:24px; align-items:start; padding:10px 0; }
+.dashboard-process-row+.dashboard-process-row { border-top:1px solid #edf1f6; }
+.dashboard-process-control { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.dashboard-process-control .progress-action { align-items:start; min-width:0; width:100%; }
+.dashboard-process-control .progress-action button { min-width:0; white-space:normal; }
+.dashboard-process-details,.dashboard-process-control .progress-box { min-width:0; overflow-wrap:anywhere; }
+.dashboard-process-details { font-size:12px; }
+.dashboard-process-import-logs { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:24px; align-items:start; }
+.dashboard-process-step { min-width:0; }
+.dashboard-process-details .pipeline-result { max-width:none; margin-top:3px; }
+.dashboard-process-details .pipeline-step-name { flex-wrap:wrap; gap:5px; }
+.dashboard-process-details .status { font-size:11px; }
+.dashboard-processes h2 { margin-bottom:2px; }
+@media(max-width:1100px) {
+  .dashboard-process-import-logs { grid-template-columns:minmax(0,1fr); gap:12px; }
+}
 .dashboard-stock { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }.dashboard-stock>div { padding:0 12px; }.dashboard-stock>div+div { border-left:1px solid #e8edf3; }.dashboard-stock>div:first-child { padding-left:0; }
 .sidebar-mobile-toggle,.sidebar-mobile-backdrop { display:none; }
 @media(max-width:900px) {
@@ -1751,7 +1767,7 @@ textarea {
   .dashboard-kpi-day { min-height:118px; }.dashboard-kpi-month { min-height:115px; }
   .dashboard-muted,.dashboard-breakdown { font-size:11px; }
   .dashboard-chart figcaption { font-size:11px; gap:3px; }
-  .dashboard-process-row { grid-template-columns:minmax(110px,36%) minmax(0,1fr); gap:9px; }
+  .dashboard-process-row { grid-template-columns:minmax(0,36%) minmax(0,1fr); gap:16px; }
   .dashboard-stock>div { padding:0 8px; }
 }
 @media(prefers-reduced-motion:reduce) { .sidebar-shell { transition:none; } }
@@ -1915,3 +1931,8 @@ textarea {
 .dashboard-processes h2 {font-size:20px;}
 .dashboard-process-details {font-size:14px;}
 @media(max-width:600px){.dashboard-stock>div {display:block;}.dashboard-stock .dashboard-number {margin-top:5px;}}
+
+@media(max-width:600px) {
+  .dashboard-process-row { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .dashboard-process-control { width:100%; max-width:220px; }
+}

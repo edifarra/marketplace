@@ -1,20 +1,13 @@
 {
   "schemaVersion": 1,
-  "base": "ff473530094fa14aa5b4e214e14d1574a94d8c2a",
+  "base": "1c63f6a348efa357d92a25800a446860b427649e",
   "files": [
     ".smart-deploy-plan.json",
-    "app/api/retention/cleanup/route.ts",
-    "app/atividades-marketplace/[id]/page.tsx",
-    "app/atividades-marketplace/enviadas/[id]/page.tsx",
-    "app/atividades-marketplace/enviadas/page.tsx",
-    "app/atividades-marketplace/page.tsx",
-    "app/logs/page.tsx",
-    "docs/gmud-retencao-operacional-7d.md",
-    "supabase/migrations/20261221212244_marketplace_operational_retention_7d.sql",
-    "tests/marketplace-operational-retention-postgres.test.mjs",
-    "tests/marketplace-operational-retention-sql.test.mjs",
-    "tests/supabase-lot4-hardening.test.mjs",
-    "vercel.json"
+    "docs/gmud-retencao-arquivo-vps.md",
+    "scripts/configure-retention-connection.sh",
+    "scripts/install-retention-archive-vps.sh",
+    "scripts/retention-archive-vps.py",
+    "supabase/migrations/20261222145351_retention_archive_vps.sql"
   ],
   "dependenciesChanged": false
 }

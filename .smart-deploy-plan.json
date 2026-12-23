@@ -1,12 +1,10 @@
 {
   "schemaVersion": 1,
-  "base": "c9711b884393648d9e7d2ce2ff5c568c54d6c6e8",
+  "base": "42e6b26116bd538812412ed29dc415457c6dbd4f",
   "files": [
     ".smart-deploy-plan.json",
-    "docs/gmud-retencao-pooler.md",
-    "scripts/configure-retention-pooler.py",
-    "scripts/retention-archive-vps.py",
-    "supabase/migrations/20261223002523_retention_archive_pooler_role.sql"
+    "docs/gmud-retencao-mensagens.md",
+    "supabase/migrations/20261223004502_retention_archive_messages_7_30d.sql"
   ],
   "dependenciesChanged": false
 }

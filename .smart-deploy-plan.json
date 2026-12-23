@@ -1,13 +1,12 @@
 {
   "schemaVersion": 1,
-  "base": "1c63f6a348efa357d92a25800a446860b427649e",
+  "base": "c9711b884393648d9e7d2ce2ff5c568c54d6c6e8",
   "files": [
     ".smart-deploy-plan.json",
-    "docs/gmud-retencao-arquivo-vps.md",
-    "scripts/configure-retention-connection.sh",
-    "scripts/install-retention-archive-vps.sh",
+    "docs/gmud-retencao-pooler.md",
+    "scripts/configure-retention-pooler.py",
     "scripts/retention-archive-vps.py",
-    "supabase/migrations/20261222145351_retention_archive_vps.sql"
+    "supabase/migrations/20261223002523_retention_archive_pooler_role.sql"
   ],
   "dependenciesChanged": false
 }

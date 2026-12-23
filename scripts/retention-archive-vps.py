@@ -11,6 +11,7 @@ import re
 import secrets
 import select
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,9 @@ import uuid
 
 DEFAULT_DB = "/var/backups/gestao-marketplace/historico/marketplace_archive.sqlite"
 ROLE = "marketplace_retention_archive"
+POOLER_HOST = "aws-1-us-east-2.pooler.supabase.com"
+POOLER_USER = "postgres.ukfefrdaivqzxeeknmqr"
+POOLER_MODE = "existing_admin_set_role"
 SOURCES = [
     ("public", "marketplace_activities", "id"),
     ("public", "outgoing_marketplace_activities", "id"),
@@ -168,23 +172,42 @@ class Psql:
     def __enter__(self):
         env = os.environ.copy()
         # No URI or password on command line. Protected libpq config only.
-        for k in ("PGPASSWORD", "PGOPTIONS", "PGSERVICE", "PGSERVICEFILE"):
+        for k in ("PGPASSWORD", "PGOPTIONS", "PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR", "PGREQUIREAUTH", "PGSSLNEGOTIATION"):
             env.pop(k, None)
-        if env.get("PGUSER") != ROLE or not env.get("PGHOST") or not env.get("PGPASSFILE") or not env.get("PGSSLROOTCERT"):
-            raise ValueError("Dedicated PGUSER, PGHOST, PGPASSFILE and PGSSLROOTCERT required")
-        if env.get("PGDATABASE") != "postgres":
-            raise ValueError("Expected PGDATABASE=postgres")
+        pooler = env.get("MARKETPLACE_RETENTION_AUTH_MODE") == POOLER_MODE
+        if pooler:
+            if os.geteuid() != 0 or env.get("PGUSER") != POOLER_USER or env.get("PGHOST") != POOLER_HOST or env.get("PGPORT") != "5432":
+                raise ValueError("Expected root-only existing session pooler")
+        elif env.get("PGUSER") != ROLE:
+            raise ValueError("Dedicated PGUSER required")
+        if not env.get("PGHOST") or not env.get("PGPASSFILE") or not env.get("PGSSLROOTCERT") or env.get("PGDATABASE") != "postgres":
+            raise ValueError("Protected PostgreSQL connection configuration required")
         pgpass = Path(env["PGPASSFILE"])
-        if pgpass.is_symlink() or pgpass.stat().st_mode & 0o077:
+        ca = Path(env["PGSSLROOTCERT"])
+        if pgpass.is_symlink() or not stat.S_ISREG(pgpass.stat().st_mode) or pgpass.stat().st_mode & 0o077:
             raise ValueError("PGPASSFILE must be private")
-        env.update(PGSSLMODE="verify-full", PGCONNECT_TIMEOUT="10", PGCLIENTENCODING="UTF8", PGAPPNAME="marketplace-retention-archive")
+        if pooler and (pgpass.stat().st_uid != 0 or ca.is_symlink() or ca.stat().st_uid != 0 or ca.stat().st_mode & 0o022):
+            raise ValueError("Pooler credentials and CA must remain root-owned")
+        env.update(PGSSLMODE="verify-full", PGGSSENCMODE="disable", PGCONNECT_TIMEOUT="10", PGCLIENTENCODING="UTF8", PGAPPNAME="marketplace-retention-archive", LC_ALL="C")
         self.err = tempfile.TemporaryFile()
         self.proc = subprocess.Popen(["psql", "-X", "-qAt", "-w", "-v", "ON_ERROR_STOP=1"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err)
         self.buf = b""
         try:
-            status = self.one("SELECT json_build_object('role',current_user,'ssl',coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false))::text;")
-            if status != {"role": ROLE, "ssl": True}:
-                raise ValueError("Unexpected database role or TLS state")
+            # libpq verify-full must succeed before any SQL. Session pooler port 5432
+            # keeps one server session; pg_stat_ssl refers to the backend leg, not
+            # the verified VPS-to-pooler connection.
+            if pooler:
+                initial = self.one("SELECT json_build_object('role',current_user,'session_role',session_user)::text;")
+                if initial != {"role":"postgres", "session_role":"postgres"}:
+                    raise ValueError("Unexpected session pooler identity")
+                self.query("SET ROLE marketplace_retention_archive;")
+                status = self.one("SELECT json_build_object('role',current_user,'session_role',session_user,'login',(SELECT rolcanlogin FROM pg_roles WHERE rolname=current_user))::text;")
+                if status != {"role":ROLE,"session_role":"postgres","login":False}:
+                    raise ValueError("Expected dedicated NOLOGIN role after SET ROLE")
+            else:
+                status = self.one("SELECT json_build_object('role',current_user,'ssl',coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false))::text;")
+                if status != {"role": ROLE, "ssl": True}:
+                    raise ValueError("Unexpected database role or TLS state")
             self.query("SET statement_timeout='120s'; SET idle_in_transaction_session_timeout='180s';")
             return self
         except BaseException:

@@ -19,6 +19,14 @@ export function validateMarketplaceImage(metadata: Partial<MarketplaceImageMetad
   return errors;
 }
 
+// Both product screens and sending validate the persisted, processed dimensions,
+// never the dimensions of the temporary marketplace thumbnail.
+export function hasValidMarketplaceImages(images: Array<{ width_px?: number | null; height_px?: number | null; bytes?: number | null }>) {
+  return images.length > 0 && images.every(image => validateMarketplaceImage({
+    width: Number(image.width_px), height: Number(image.height_px), bytes: Number(image.bytes)
+  }).length === 0);
+}
+
 export function readImageDimensions(buffer: Uint8Array) {
   if (buffer.length >= 24 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
     return { width: readU32BE(buffer, 16), height: readU32BE(buffer, 20) };

@@ -1,15 +1,17 @@
 {
   "schemaVersion": 1,
-  "base": "a807b5a5272e7938b04bc442f804d675fb211267",
+  "base": "e490fc08fa745c5ce5329f3cfda94da461cb0913",
   "files": [
     ".smart-deploy-plan.json",
-    "app/components/dashboard-dispatch-refresh.tsx",
-    "app/components/dashboard-performance.tsx",
-    "app/globals.css",
-    "docs/gmud-dashboard.md",
-    "lib/dashboard-dispatch.ts",
-    "lib/dashboard-metrics.ts",
-    "tests/dashboard-dispatch.test.ts"
+    "app/api/products/images/prepare/route.ts",
+    "app/produtos/[id]/page.tsx",
+    "app/produtos/actions.ts",
+    "app/produtos/page.tsx",
+    "lib/drive-photo-processing.ts",
+    "lib/marketplace-image-validation.ts",
+    "lib/product-sender.ts",
+    "tests/drive-photo-processing.test.ts",
+    "tests/product-photo-recovery-flow.test.ts"
   ],
   "dependenciesChanged": false
 }

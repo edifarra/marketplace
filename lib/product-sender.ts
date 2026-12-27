@@ -2,7 +2,7 @@ import { activeTinyProductId } from "./tiny-product-link";
 import { supabaseAdmin } from "./supabase-admin";
 import { publishProductDirectly } from "./direct-marketplace-publisher";
 import { drainOutgoingActivities, enqueueOutgoingActivity } from "./outgoing-activities";
-import { validateMarketplaceImage } from "./marketplace-image-validation";
+import { hasValidMarketplaceImages } from "./marketplace-image-validation";
 
 type SendResult = {
   ok: boolean;
@@ -39,7 +39,7 @@ export async function sendProductToConfiguredTarget(productId: string): Promise<
     supabase.from("estoque").select("estoque_disponivel").eq("product_id", productId).maybeSingle().throwOnError()
   ]);
   const images = productStatus.data.product_images || [];
-  if (!images.length || images.some(image => validateMarketplaceImage({ width: Number(image.width_px), height: Number(image.height_px), bytes: Number(image.bytes) }).length > 0)) {
+  if (!hasValidMarketplaceImages(images)) {
     return { ok: false, productId, message: "Corrija todas as fotos fora do padrão antes de enviar o produto." };
   }
   if (["pending_price", "manual_price"].includes(productStatus.data.status)) {

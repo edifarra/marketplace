@@ -17,7 +17,7 @@ export async function POST(request: Request) {
     const productId = String(data.get("productId") || "");
     const product = await supabaseAdmin().from("products").select("id").eq("id", productId).single().throwOnError();
     const position = Number(data.get("position"));
-    const upload = await processAndStoreDrivePhoto({ buffer: Buffer.from(await file.arrayBuffer()), sourceKey: "product-edit:" + product.data.id, position }, storeVpsImage);
+    const upload = await processAndStoreDrivePhoto({ buffer: Buffer.from(await file.arrayBuffer()), sourceKey: "product-edit:" + product.data.id, position, upscale: true }, storeVpsImage);
     const photo = { ...upload, name: file.name, productId, userId: user.id, expiresAt: Date.now() + 24 * 60 * 60 * 1000 };
     return NextResponse.json({ ok: true, image: { ...upload, name: file.name, position, receipt: signPreparedPhoto(photo) } });
   } catch (error) {

@@ -7,7 +7,7 @@ import { IntegrationDeleteButton } from "./integration-delete-button";
 import { buildProductDescription } from "@/lib/dynamic-product-description";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { ProductEditor } from "./product-editor";
-import { validateMarketplaceImage } from "@/lib/marketplace-image-validation";
+import { hasValidMarketplaceImages } from "@/lib/marketplace-image-validation";
 import { recoverTemporaryImagesWhenCloudinaryIsUnavailable } from "@/lib/marketplace-temporary-images";
 import { resolveEffectiveProduct } from "@/lib/effective-product";
 import { fetchMarketplaceCategoryDefinition, type MarketplaceDefinitions } from "@/lib/marketplace-attributes";
@@ -121,7 +121,7 @@ export default async function ProductDetailPage({
     .in("key", [`TINY_LAST_PRODUCT_${typed.id}`, `TINY_LEGACY_LINK_${typed.id}`]).throwOnError();
   const hasTinyHistory = Boolean(tinyHistory.data?.length) || typed.sent_target === "TINY";
   const temporaryImages = await recoverTemporaryImagesWhenCloudinaryIsUnavailable(typed.id, typed.product_images || []);
-  const imagesValid = (typed.product_images || []).length > 0 && (typed.product_images || []).every(image => validateMarketplaceImage({ width: Number(image.width_px), height: Number(image.height_px), bytes: Number(image.bytes) }).length === 0);
+  const imagesValid = hasValidMarketplaceImages(typed.product_images || []);
   const [{ data: type }, { data: brand }, { data: special }, types, brands, specials, categoryMappings, inventory, marketplaceState, sendTarget, activeAccounts] = await Promise.all([
     supabase.from("config_types").select("*").eq("code", typed.type_code).maybeSingle(),
     supabase.from("config_brands").select("*").eq("code", typed.brand_code).maybeSingle(),

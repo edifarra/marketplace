@@ -17,7 +17,7 @@ import { getProductActionState } from "@/lib/product-action-rules";
 import { ProductQueueWaiter } from "./product-queue-waiter";
 import { CopySkuButton } from "./copy-sku-button";
 import { validateRequiredAttributes, type MarketplaceDefinitions, type MarketplaceValues } from "@/lib/marketplace-attributes";
-import { validateMarketplaceImage } from "@/lib/marketplace-image-validation";
+import { hasValidMarketplaceImages } from "@/lib/marketplace-image-validation";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -277,7 +277,7 @@ async function getProducts(requestedPage: number, filters: ProductFilters) {
       estoque_fisico: Number(inventoryByProduct.get(product.id)?.estoque_fisico ?? product.stock ?? 0),
       estoque_disponivel: Number(inventoryByProduct.get(product.id)?.estoque_disponivel ?? product.stock ?? 0),
       requiredAttributesComplete: hasRequiredProductAttributes(validationByProduct.get(product.id), typeByCode, mappingByCategory, imagesByProduct.get(product.id) || []),
-      imagesValid: (imagesByProduct.get(product.id) || []).length > 0 && (imagesByProduct.get(product.id) || []).every(image => validateMarketplaceImage({ width: Number(image.width_px), height: Number(image.height_px), bytes: Number(image.bytes) }).length === 0),
+      imagesValid: hasValidMarketplaceImages(imagesByProduct.get(product.id) || []),
       listings: listingsByProduct.get(product.id) || [],
       product_images: imagesByProduct.get(product.id) || []
     })),

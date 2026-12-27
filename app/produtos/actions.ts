@@ -21,7 +21,7 @@ import { cloneProduct } from "@/lib/product-cloner";
 import { waitUntil } from "@vercel/functions";
 import { fetchMarketplaceCategoryDefinition, validateRequiredAttributes, type MarketplaceDefinitions, type MarketplaceValues } from "@/lib/marketplace-attributes";
 import { getMarketplaceCategoryPath } from "@/lib/marketplace-categories";
-import { validateMarketplaceImage } from "@/lib/marketplace-image-validation";
+import { validateMarketplaceImage, hasValidMarketplaceImages } from "@/lib/marketplace-image-validation";
 import { resolveMarketplaceRecoveryImageUrls } from "@/lib/marketplace-temporary-images";
 import { parsePriceValue } from "@/lib/price-value";
 
@@ -103,7 +103,7 @@ export async function resendProductIntegrationAction(formData: FormData) {
   if (!productId || !externalId) redirect(`/produtos/${productId}?erro=${encodeURIComponent("Integracao nao identificada.")}`);
   try {
     const imageRows = await supabaseAdmin().from("product_images").select("bytes,width_px,height_px").eq("product_id", productId).throwOnError();
-    if (!imageRows.data.length || imageRows.data.some(image => validateMarketplaceImage({ width: Number(image.width_px), height: Number(image.height_px), bytes: Number(image.bytes) }).length > 0)) {
+    if (!hasValidMarketplaceImages(imageRows.data)) {
       throw new Error("Corrija todas as fotos fora do padrão antes de reenviar o produto.");
     }
     if (integration === "TINY") {
@@ -415,12 +415,16 @@ export async function updateProductDetailsAction(formData: FormData) {
       const key = token.slice("remote:".length);
       const recovered = remoteImagesByKey.get(key);
       if (!recovered) throw new Error("Foto recuperada não localizada na sequência final.");
-      const upload = await processAndStoreDrivePhoto({ buffer: recovered.buffer, sourceKey: "product-edit:" + productId, position: index + 1 }, storeVpsImage);
+      const upload = await processAndStoreDrivePhoto({ buffer: recovered.buffer, sourceKey: "product-edit:" + productId, position: index + 1, upscale: true }, storeVpsImage);
       recoveredUploads.set(key, { ...upload, name: recovered.name });
     }
   } catch (error) {
     redirect(detailError(`Não foi possível persistir todas as novas fotos. As fotos anteriores foram mantidas: ${error instanceof Error ? error.message : String(error)}`));
   }
+
+  // A recuperação pura continua local, exceto quando a resolução da foto foi
+  // efetivamente ampliada: nesse caso a nova versão deve chegar ao anúncio.
+  imagesMarketplaceChanged ||= [...recoveredUploads.values()].some(image => image.upscaled);
 
   let replacementImages: Array<Record<string, unknown>> = [];
   try {

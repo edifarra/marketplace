@@ -71,8 +71,8 @@ test("failed recovery keeps both original references; foreign listing is rejecte
   for (const [field, value] of [["product_id", "p1"], ["marketplace", "mercado_livre"], ["marketplace_account_id", "foreign"], ["marketplace_product_id", "other"]]) assert.ok(foreign.db.calls.some(call => call.method === "eq" && call.args[0] === field && call.args[1] === value));
 });
 
-async function saveHarness(failure: "download" | "storage" | "database" | "cleanup" | null = null, stock = 1) {
-  const image = await fixture();
+async function saveHarness(failure: "download" | "storage" | "database" | "cleanup" | null = null, stock = 1, smallPhoto = false) {
+  const image = smallPhoto ? await sharp({ create: { width: 400, height: 300, channels: 3, background: "red" } }).jpeg().toBuffer() : await fixture();
   const events: string[] = [], replacements: any[] = [], writes: any[] = [], updates: any[] = [], cleanups: any[] = [];
   const secret = "recovery-test-secret";
   const origin = { marketplace: "mercado_livre", accountId: "a1", listingId: "listing1" };
@@ -119,13 +119,15 @@ async function saveHarness(failure: "download" | "storage" | "database" | "clean
     "@/lib/marketplace-attributes": { validateRequiredAttributes: () => [] },
     "@/lib/marketplace-temporary-images": { resolveMarketplaceRecoveryImageUrls: async (input: any) => { assert.equal(input.productId, "p1"); return remote; } },
     "@/lib/direct-marketplace-publisher": { enqueueDirectListingUpdates: async (...args: any[]) => { updates.push(args[3]); } },
+    "@/lib/product-sender": { sendProductToConfiguredTarget: async () => { events.push("send"); return { ok: true, message: "Enviado" }; } },
     "@/lib/inventory": { syncListingsStock: async () => { events.push("stock"); } },
     "@/lib/outgoing-activities": { drainOutgoingActivities: async () => {} }
   }, { console: { error() {} }, structuredClone, crypto: webcrypto, AbortSignal, fetch: async () => failure === "download" ? new Response(null, { status: 503 }) : new Response(image) });
-  async function save(order: string, signed = false, manual = false) {
+  async function save(order: string, signed = false, manual = false, send = false) {
     const form = new FormData();
     for (const [key, value] of Object.entries({ productId: "p1", sku: "sku1", title: "Board", description: "Board description", model: "Model", typeCode: "PP", brandCode: "BR", physicalStock: String(stock), imageOrder: order, recoveryMarketplace: "mercado_livre", recoveryAccountId: "a1", recoveryListingId: "listing1" })) form.set(key, value);
     if (signed) form.set("recoveryReceipt", recoveryReceipt);
+    if (send) form.set("intent", "send");
     if (manual) {
       const photo = await processing.processAndStoreDrivePhoto({ buffer: image, sourceKey: "product-edit:p1", position: 3 }, async () => {});
       form.set("preparedImages", JSON.stringify([{ key: "manual", receipt: policy.signPreparedPhoto({ ...photo, name: "manual.jpg", productId: "p1", userId: "u1", expiresAt: Date.now() + 60000 }, secret) }]));
@@ -144,6 +146,18 @@ test("signed pure recovery persists without marketplace photos and preserves oth
   assert.equal(h.cleanups.length, 1);
   assert.equal(h.cleanups[0].previous[0].id, "old");
   assert.deepEqual(JSON.parse(JSON.stringify(h.updates)), [{ title: false, price: true, attributes: true, images: false, stock: 1, reactivatePausedOnManualSave: true }]);
+});
+
+for (const send of [false, true]) test(`small recovered photo: ${send ? "Enviar" : "Salvar"} persists final dimensions and requests new picture`, async () => {
+  const h = await saveHarness(null, 1, true);
+  assert.match(await h.save("remote:0,existing:valid", true, false, send), /sucesso=/);
+  const row = h.rows()[0];
+  assert.equal(row.width_px, 800);
+  assert.equal(row.height_px, 600);
+  assert.equal(validation.hasValidMarketplaceImages([row]), true);
+  assert.equal(validation.hasValidMarketplaceImages([{ width_px: 400, height_px: 300, bytes: row.bytes }]), false);
+  assert.equal(h.updates[0].images, true);
+  assert.deepEqual(h.events, send ? ["store", "rpc", "send"] : ["store", "rpc"]);
 });
 
 for (const [label, order, manual] of [

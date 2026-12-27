@@ -26,6 +26,30 @@ test("Sharp JPEG quality 45: maximum 1200, aspect ratio, no enlargement, correct
   assert.equal((await sharp(output.data).metadata()).orientation, undefined);
 });
 
+test("existing product recovery: Lanczos3 enlarges below 800, preserves 800–1200 and reduces above 1200", async () => {
+  for (const [width, height, expectedWidth, expectedHeight, upscaled] of [
+    [400, 300, 800, 600, true], [500, 400, 800, 640, true], [424, 510, 665, 800, true],
+    [800, 600, 800, 600, false], [600, 800, 600, 800, false], [1000, 900, 1000, 900, false],
+    [1200, 900, 1200, 900, false], [2400, 1800, 1200, 900, false]
+  ] as const) {
+    const input = await fixture(width, height);
+    const output = await processDrivePhoto(input, true);
+    assert.deepEqual([output.width, output.height, output.upscaled], [expectedWidth, expectedHeight, upscaled]);
+    const expected = await sharp(input).rotate().resize({ width: upscaled ? 800 : 1200, height: upscaled ? 800 : 1200,
+      fit: "inside", kernel: sharp.kernel.lanczos3, withoutEnlargement: !upscaled }).jpeg({ quality: 45 }).toBuffer();
+    assert.deepEqual(output.data, expected);
+  }
+  const exif = await sharp(await fixture(300, 100)).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+  const rotated = await processDrivePhoto(exif, true);
+  assert.deepEqual([rotated.width, rotated.height], [267, 800]);
+  const saved = await processAndStoreDrivePhoto({ buffer: await fixture(400, 300), sourceKey: "product-edit:test", position: 1, upscale: true }, async (_, bytes) => {
+    const m = await sharp(bytes).metadata();
+    assert.deepEqual([m.width, m.height], [800, 600]);
+  });
+  assert.equal(saved.upscaled, true);
+  assert.deepEqual([saved.width, saved.height], [800, 600]);
+});
+
 test("invalid, oversized and animated files fail before storage", async () => {
   for (const buffer of [Buffer.alloc(0), Buffer.from("invalid"), Buffer.alloc(MAX_DRIVE_PHOTO_BYTES + 1), Buffer.from('<svg width="1" height="1"></svg>')]) {
     let stored = false;

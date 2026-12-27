@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { activeTinyProductId } from "../lib/tiny-product-link";
+import * as imageValidation from "../lib/marketplace-image-validation";
 import { loadPage, memoryDatabase, textContent } from "./helpers/page-harness";
 
 const retired = { id: "product-1130au", sku: "1130AU", sent_target: "TINY", tiny_product_id: null,
@@ -78,6 +79,7 @@ test("1130AU: detail shows historical Tiny separately after marker cleanup", asy
   const page = load("app/produtos/[id]/page.tsx", {
     "@/lib/supabase-admin": { supabaseAdmin: () => db },
     "@/lib/marketplace-temporary-images": { recoverTemporaryImagesWhenCloudinaryIsUnavailable: async () => null },
+    "@/lib/marketplace-image-validation": imageValidation,
     "@/lib/dynamic-product-description": { buildProductDescription: () => "Description" },
     "@/lib/product-action-rules": { getProductActionState: () => ({ showSend: true }) },
     "@/lib/effective-product": { resolveEffectiveProduct: () => ({}) },

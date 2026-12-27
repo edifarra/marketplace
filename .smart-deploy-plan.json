@@ -11,7 +11,8 @@
     "lib/marketplace-image-validation.ts",
     "lib/product-sender.ts",
     "tests/drive-photo-processing.test.ts",
-    "tests/product-photo-recovery-flow.test.ts"
+    "tests/product-photo-recovery-flow.test.ts",
+    "tests/tiny-retired-links.test.ts"
   ],
   "dependenciesChanged": false
 }

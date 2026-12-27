@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "base": "aaef4e606bba5df8ed0648b87e971d26d4a28c09",
+  "base": "86e2364fadb79f4f26ee072fe719216b69f58bd7",
   "files": [
     ".smart-deploy-plan.json",
-    "docs/gmud-retencao-vendas-financeiro.md",
-    "supabase/migrations/20261227151249_retention_archive_sales_finance.sql"
+    "docs/gmud-retencao-vendas-performance.md",
+    "supabase/migrations/20261227152958_retention_sales_batch_performance.sql"
   ],
   "dependenciesChanged": false
 }

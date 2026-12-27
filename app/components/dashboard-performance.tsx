@@ -41,32 +41,44 @@ function Donut({stores,kind}:{stores:StorePoint[];kind:"count"|"gross"}){
     {!complete&&<div className="dashboard-muted">Valor bruto incompleto</div>}
   </figure>;
 }
-function MarketplaceBreakdown({ml,sp}:{ml:string;sp:string}) {
+type DispatchBucket=NonNullable<Sales["dispatch"]["first"]>;
+type KpiKind="count"|"gross";
+function MarketplaceBreakdown({bucket,kind}:{bucket:DispatchBucket;kind:KpiKind}) {
+  const format=kind==="count"?qty:money;
+  const platform=(name:string,img:string,base:DispatchBucket["ml"],extra:DispatchBucket["released"]["ml"])=><span className="dashboard-marketplace">
+    <img src={img} width="16" height="16" alt="" aria-hidden="true"/>{name} <b>{format(base[kind])}</b>
+    {extra.count>0&&<em className="dashboard-dispatch-released" title="Vendas de data posterior já liberadas para antecipação">(+{format(extra[kind])} liberado{extra.count>1?"s":""})</em>}
+  </span>;
   return <div className="dashboard-breakdown">
-    <span className="dashboard-marketplace"><img src="/marketplaces/mercado-livre-mini.png" width="16" height="16" alt="" aria-hidden="true"/>Mercado Livre <b>{ml}</b></span>
+    {platform("Mercado Livre","/marketplaces/mercado-livre-mini.png",bucket.ml,bucket.released.ml)}
     <span aria-hidden="true">·</span>
-    <span className="dashboard-marketplace"><img src="/marketplaces/shopee-mini.webp" width="16" height="16" alt="" aria-hidden="true"/>Shopee <b>{sp}</b></span>
+    {platform("Shopee","/marketplaces/shopee-mini.webp",bucket.sp,bucket.released.sp)}
   </div>;
 }
-function KpiRow({label,value,children,primary=false}:{label:string;value:string;children?:React.ReactNode;primary?:boolean}){
+function KpiRow({label,value,children,primary=false,extra}:{label:string;value:string;children?:React.ReactNode;primary?:boolean;extra?:string}){
   return <div className={`dashboard-kpi-line${primary?" dashboard-kpi-dispatch":""}`}>
-    <div className="dashboard-kpi-main"><span className="dashboard-kpi-label">{label}</span><strong className="dashboard-kpi-value">{value}</strong></div>
+    <div className="dashboard-kpi-main"><span className="dashboard-kpi-label">{label}</span><div className="dashboard-kpi-amount"><strong className="dashboard-kpi-value">{value}</strong>{extra&&<strong className="dashboard-dispatch-extra" title="Já liberado para antecipação">{extra}</strong>}</div></div>
     {children}
   </div>;
 }
+function DispatchKpiRow({bucket,kind,primary=false}:{bucket:DispatchBucket|null;kind:KpiKind;primary?:boolean}){
+  const format=kind==="count"?qty:money;
+  if(!bucket)return <KpiRow label="A despachar · Sem vendas" value="Não disp." primary={primary}/>;
+  return <KpiRow label={`A despachar · ${bucket.label}`} value={format(bucket.total[kind])}
+    extra={bucket.released.total.count>0?`+${format(bucket.released.total[kind])}`:undefined} primary={primary}>
+    <MarketplaceBreakdown bucket={bucket} kind={kind}/>
+  </KpiRow>;
+}
 export function DashboardPerformance({sales}:{sales:Sales}){
   const previous=sales.previous.month.toLowerCase();
-  const dispatchLabel=`A despachar · ${sales.dispatch.label}`;
   return <section className="card dashboard-performance dashboard-performance-v2" aria-label="Resumo de vendas">
     <DashboardDispatchRefresh nextTransitionAt={sales.dispatch.nextTransitionAt}/>
     <div className="dashboard-columns">
       <div className="dashboard-column">
         <h2>Quantidades</h2>
         <div className="dashboard-kpi-grid">
-          <KpiRow label={dispatchLabel} value={qty(sales.dispatch.total.count)} primary>
-            <MarketplaceBreakdown ml={qty(sales.dispatch.ml.count)} sp={qty(sales.dispatch.sp.count)}/>
-          </KpiRow>
-          <KpiRow label="Vendas do dia" value={qty(sales.day.count)}/>
+          <DispatchKpiRow bucket={sales.dispatch.first} kind="count" primary/>
+          <DispatchKpiRow bucket={sales.dispatch.second} kind="count"/>
           <KpiRow label="Vendas do mês" value={qty(sales.month.count)}>
             <div className="dashboard-kpi-context"><span>Mês anterior ({previous}): <b>{qty(sales.previous.count)}</b></span><Trend value={sales.countTrend} day={sales.comparisonDay}/></div>
           </KpiRow>
@@ -76,10 +88,8 @@ export function DashboardPerformance({sales}:{sales:Sales}){
       <div className="dashboard-column">
         <h2>Valores</h2>
         <div className="dashboard-kpi-grid">
-          <KpiRow label={dispatchLabel} value={money(sales.dispatch.total.gross)} primary>
-            <MarketplaceBreakdown ml={money(sales.dispatch.ml.gross)} sp={money(sales.dispatch.sp.gross)}/>
-          </KpiRow>
-          <KpiRow label="Vendas do dia" value={money(sales.day.gross)}/>
+          <DispatchKpiRow bucket={sales.dispatch.first} kind="gross" primary/>
+          <DispatchKpiRow bucket={sales.dispatch.second} kind="gross"/>
           <KpiRow label="Vendas do mês" value={money(sales.month.gross)}>
             <div className="dashboard-kpi-context"><span>Mês anterior ({previous}): <b>{money(sales.previous.gross)}</b></span><Trend value={sales.grossTrend} day={sales.comparisonDay}/></div>
             <div className="dashboard-net-line"><span>{sales.netMissing?"Líquido apurado (parcial)":"Total líquido"}</span><strong>{money(sales.netObserved)}</strong></div>

@@ -1885,13 +1885,19 @@ textarea {
 .dashboard-performance-v2 {padding:18px 20px;}
 .dashboard-performance-v2 .dashboard-column {display:flex;flex-direction:column;min-width:0;}
 .dashboard-performance-v2 .dashboard-column h2 {font-size:20px;font-weight:750;margin:0 0 10px;}
-.dashboard-kpi-grid {display:grid;grid-template-rows:minmax(88px,auto) minmax(55px,auto) minmax(118px,auto);align-content:start;}
+.dashboard-kpi-grid {display:grid;grid-template-rows:minmax(88px,auto) minmax(88px,auto) minmax(118px,auto);align-content:start;}
 .dashboard-kpi-line {padding:10px 0;min-width:0;}
 .dashboard-kpi-line+.dashboard-kpi-line {border-top:1px solid #e8edf3;}
 .dashboard-kpi-main {display:flex;justify-content:space-between;align-items:baseline;gap:10px;}
 .dashboard-kpi-label,.dashboard-kpi-value {font-size:clamp(18px,1.5vw,26px);font-weight:750;line-height:1.2;color:#192b45;letter-spacing:-.025em;}
 .dashboard-kpi-label {min-width:0;overflow-wrap:normal;}
 .dashboard-kpi-value {flex-shrink:0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;}
+/* Scheduled dispatch and optional already-released sales are visually separate. */
+.dashboard-kpi-amount {display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:baseline;gap:2px 8px;min-width:0;flex:0 0 auto;max-width:57%;text-align:right;}
+.dashboard-kpi-amount .dashboard-kpi-value {max-width:100%;white-space:normal;overflow-wrap:anywhere;}
+.dashboard-dispatch-extra {color:#16804a;font-size:clamp(14px,1.1vw,19px);font-variant-numeric:tabular-nums;line-height:1.2;max-width:100%;overflow-wrap:anywhere;}
+.dashboard-performance-v2 .dashboard-marketplace {min-width:0;max-width:100%;flex-wrap:wrap;}
+.dashboard-dispatch-released {color:#16804a;font-size:.92em;font-style:italic;font-weight:500;white-space:normal;}
 .dashboard-kpi-dispatch {background:#f0f6ff;border-radius:9px;padding:10px 12px;margin-bottom:2px;}
 .dashboard-kpi-dispatch .dashboard-kpi-label,.dashboard-kpi-dispatch .dashboard-kpi-value {color:#184a93;}
 .dashboard-performance-v2 .dashboard-breakdown {margin-top:6px;gap:6px;font-size:14px;color:#344054;font-weight:500;}

@@ -1,6 +1,6 @@
 import { financialCents, observedShopeeSaleFinance, saleNetTotal } from "./mercado-livre-sale-finance";
 import { deferredShipping, extractSaleShipping, saleLabelPrintedAt, saleShippingAction } from "./sales-fulfillment";
-import { dashboardDispatchCalendar, dispatchEligible } from "./dashboard-dispatch";
+import { dashboardDispatchSchedule } from "./dashboard-dispatch";
 import type { DashboardFinance } from "./dashboard-finance";
 
 export type DashboardSale = {
@@ -103,11 +103,12 @@ export function dashboardMetrics(rows: DashboardSale[], accounts: DashboardAccou
   const stores: StorePoint[]=STORES.map(s=>({name:s.name,color:s.color,ink:s.ink,...totals(storeBuckets.get(s.key)??[])}));
   const unknown=storeBuckets.get("UNKNOWN");
   if(unknown?.length) stores.push({name:"Não identificada",color:"#98A2B3",ink:"#17202A",...totals(unknown)});
-  const dispatchCalendar=dashboardDispatchCalendar(now);
-  // Count commercial orders and sum exactly those orders; a package with
-  // multiple orders does not silently change the unit used by the sales KPI.
-  const open=[...new Map(pending.filter(s=>isDashboardSale(s)&&dispatchEligible(s,dispatchCalendar,now)).map(s=>[s.id,s])).values()];
-  const dispatch={...dispatchCalendar,total:totals(open),ml:totals(open.filter(s=>s.marketplace==="mercado_livre")),sp:totals(open.filter(s=>s.marketplace==="shopee"))};
+  // Count commercial orders, not packages. Both value and quantity use
+  // exactly the same scheduled rows and separate, already-released extras.
+  const schedule=dashboardDispatchSchedule(pending.filter(isDashboardSale),now);
+  const split=(sales:DashboardSale[])=>({total:totals(sales),ml:totals(sales.filter(s=>s.marketplace==="mercado_livre")),sp:totals(sales.filter(s=>s.marketplace==="shopee"))});
+  const buckets=schedule.buckets.map(b=>({key:b.key,label:b.label,...split(b.scheduled),released:split(b.released)}));
+  const dispatch={first:buckets[0]??null,second:buckets[1]??null,nextTransitionAt:schedule.nextTransitionAt};
   let netCents=0, netMissing=0, netForecasts=0;
   for(const sale of monthSales){
     const net=financialCents(sale.finance?sale.finance.net:saleNetTotal([sale]));

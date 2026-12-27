@@ -1,10 +1,15 @@
 {
   "schemaVersion": 1,
-  "base": "86e2364fadb79f4f26ee072fe719216b69f58bd7",
+  "base": "a807b5a5272e7938b04bc442f804d675fb211267",
   "files": [
     ".smart-deploy-plan.json",
-    "docs/gmud-retencao-vendas-performance.md",
-    "supabase/migrations/20261227152958_retention_sales_batch_performance.sql"
+    "app/components/dashboard-dispatch-refresh.tsx",
+    "app/components/dashboard-performance.tsx",
+    "app/globals.css",
+    "docs/gmud-dashboard.md",
+    "lib/dashboard-dispatch.ts",
+    "lib/dashboard-metrics.ts",
+    "tests/dashboard-dispatch.test.ts"
   ],
   "dependenciesChanged": false
 }

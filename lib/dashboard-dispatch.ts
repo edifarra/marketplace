@@ -47,30 +47,87 @@ function dateKey(value:unknown) {
   const parsed=new Date(raw+"T00:00:00Z");
   return Number.isFinite(+parsed)&&keyOf(parsed)===raw?raw:null;
 }
-export function dispatchEligible(sale:DispatchSale,calendar:ReturnType<typeof dashboardDispatchCalendar>,now:Date) {
+// A due date and permission to ship early are deliberately distinct.
+type DispatchAssignment={key:string;released:boolean;availableKey:string|null};
+const labelOf=(key:string)=>new Intl.DateTimeFormat("pt-BR",{timeZone:"UTC",weekday:"long",day:"2-digit",month:"2-digit"}).format(new Date(key+"T00:00:00Z"));
+function dueDate(value:unknown) {
+  // Shopee ship_by_date is Unix seconds; also accept milliseconds and ISO dates.
+  if(typeof value==="number"||(typeof value==="string"&&/^\d+$/.test(value))){
+    const n=Number(value);
+    if(!Number.isFinite(n)||n<=0)return null;
+    const stamp=new Date(n<10_000_000_000?n*1000:n);
+    return Number.isFinite(+stamp)?keyOf(civil(stamp).date):null;
+  }
+  if(typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value))return dateKey(value);
+  if(typeof value!=="string"||!dateKey(value))return null;
+  const stamp=new Date(value);
+  return Number.isFinite(+stamp)?keyOf(civil(stamp).date):null;
+}
+const latestKey=(...values:(string|null)[])=>values.filter((v):v is string=>v!==null).sort().at(-1)??null;
+
+export function dispatchAssignment(sale:DispatchSale,calendar:ReturnType<typeof dashboardDispatchCalendar>,now:Date):DispatchAssignment|null {
   const raw=(sale.raw_data||{}) as Record<string,any>;
   const payload=raw.payload||raw;
   const shipping=extractSaleShipping(raw);
   const status=String(sale.status_original||"").toLowerCase();
-  if(!Number.isFinite(Date.parse(sale.data_venda||sale.created_at))||Date.parse(sale.data_venda||sale.created_at)>+now) return false;
-  if(/cancel|refund|reembols|to_return|not_delivered|unpaid|payment_required|payment_in_process/.test(status) || ["shipped","delivered","to_confirm_receive","completed","dropped_off","picked_up","in_hub","in_packing_list","returned"].includes(status))return false;
+  if(!Number.isFinite(Date.parse(sale.data_venda||sale.created_at))||Date.parse(sale.data_venda||sale.created_at)>+now) return null;
+  if(/cancel|refund|reembols|to_return|not_delivered|unpaid|payment_required|payment_in_process/.test(status) || ["shipped","delivered","to_confirm_receive","completed","dropped_off","picked_up","in_hub","in_packing_list","returned"].includes(status))return null;
   // Printing/arranging does not remove an order. Use documented posting signals.
-  if(salePostedAt(sale))return false;
+  if(salePostedAt(sale))return null;
   if(sale.marketplace==="mercado_livre") {
-    if(String(payload.order?.status||"").toLowerCase()!=="paid")return false;
+    if(String(payload.order?.status||"").toLowerCase()!=="paid")return null;
     const shipStatus=String(shipping.status||status).toLowerCase(),sub=String(shipping.substatus||"").toLowerCase();
-    if(!["pending","ready_to_ship","handling","paid","pronta_para_envio"].includes(shipStatus)||["dropped_off","picked_up","in_hub","in_packing_list","shipped","delivered"].includes(sub))return false;
-    // Only a release/scheduled day (not an ordinary maximum SLA) postpones a ready order.
+    if(!["pending","ready_to_ship","handling","paid","pronta_para_envio"].includes(shipStatus)||["dropped_off","picked_up","in_hub","in_packing_list","shipped","delivered"].includes(sub))return null;
+    // A buffered date is a civil release date, not a UTC instant. The SLA is a
+    // dispatch deadline, not a customer delivery date. An overdue sale stays in the backlog.
     const release=dateKey(shipping.lead_time?.buffering?.date);
-    const scheduled=shipStatus==="pending"||sub==="buffered" ? dateKey(payload.shipmentSla?.expected_date) : null;
-    const available=[release,scheduled].filter((v):v is string=>v!==null).sort().at(-1);
-    return !available||available<=calendar.key;
+    const deadline=dueDate(payload.shipmentSla?.expected_date);
+    const buffered=shipStatus==="pending"||sub==="buffered";
+    const availableKey=latestKey(release,buffered?deadline:null);
+    const official=latestKey(release,deadline);
+    const key=operationalKey(official,calendar);
+    const released=shipStatus==="ready_to_ship"&&!buffered&&(!release||release<=keyOf(civil(now).date));
+    return {key,released,availableKey};
   }
-  if(sale.marketplace!=="shopee")return false;
+  if(sale.marketplace!=="shopee")return null;
   const order=payload.order||{},actual=String(order.order_status||status).toUpperCase();
-  if(!["READY_TO_SHIP","PROCESSED","TO_SHIP","CONFIRMED"].includes(actual)||!["ready_to_ship","processed","to_ship","confirmed"].includes(status))return false;
+  if(!["READY_TO_SHIP","PROCESSED","TO_SHIP","CONFIRMED"].includes(actual)||!["ready_to_ship","processed","to_ship","confirmed"].includes(status))return null;
   const packages=Array.isArray(order.package_list)?order.package_list:[];
-  if(packages.some((p:Record<string,unknown>)=>["LOGISTICS_PICKUP_DONE","PICKED_UP","SHIPPED","DELIVERED","TO_CONFIRM_RECEIVE"].includes(String(p.logistics_status||"").toUpperCase())))return false;
-  // ship_by_date defines a maximum deadline, not a block against posting earlier.
-  return true;
+  if(packages.some((p:Record<string,unknown>)=>["LOGISTICS_PICKUP_DONE","PICKED_UP","SHIPPED","DELIVERED","TO_CONFIRM_RECEIVE"].includes(String(p.logistics_status||"").toUpperCase())))return null;
+  // ship_by_date is the official deadline; these unposted orders are already
+  // available for preparation and may be dispatched earlier.
+  return {key:operationalKey(dueDate(order.ship_by_date),calendar),released:true,availableKey:null};
+}
+function operationalKey(official:string|null,calendar:ReturnType<typeof dashboardDispatchCalendar>){
+  if(!official||official<=calendar.key)return calendar.key;
+  return keyOf(businessOnOrAfter(new Date(official+"T00:00:00Z"),new Set()));
+}
+// Keep the historical helper for callers that need "available by this date",
+// rather than the new dashboard's official-date buckets.
+export function dispatchEligible(sale:DispatchSale,calendar:ReturnType<typeof dashboardDispatchCalendar>,now:Date){
+  const assignment=dispatchAssignment(sale,calendar,now);
+  return !!assignment&&(!assignment.availableKey||assignment.availableKey<=calendar.key);
+}
+
+export function dashboardDispatchSchedule<T extends DispatchSale & {id:string}>(sales:T[],now:Date){
+  const calendar=dashboardDispatchCalendar(now);
+  const today=civil(now).date;
+  // Today's pending dispatch plus the next seven calendar days (BRT).
+  const horizon=keyOf(new Date(+today+7*DAY));
+  const entries=[...new Map(sales.map(s=>[s.id,s])).values()].flatMap(sale=>{
+    const assignment=dispatchAssignment(sale,calendar,now);
+    return assignment?[{sale,...assignment}]:[];
+  });
+  const keys=[...new Set(entries.filter(entry=>entry.key<=horizon).map(entry=>entry.key))].sort().slice(0,2);
+  const buckets=keys.map(key=>({
+    key,label:labelOf(key),
+    scheduled:entries.filter(entry=>entry.key===key).map(entry=>entry.sale),
+    // Already released sales with a later scheduled date are an extra, not
+    // another sale in this day's base. A released order is still in its own date bucket.
+    released:entries.filter(entry=>entry.key>key&&entry.released).map(entry=>entry.sale)
+  }));
+  // The seven-day window also advances at local midnight, including weekends.
+  const midnight=new Date(keyOf(new Date(+today+DAY))+"T00:00:00-03:00").toISOString();
+  const nextTransitionAt=[calendar.nextTransitionAt,midnight].sort()[0];
+  return {buckets,nextTransitionAt};
 }

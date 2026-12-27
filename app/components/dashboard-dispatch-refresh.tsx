@@ -2,7 +2,7 @@
 import {useEffect} from "react";
 import {useRouter} from "next/navigation";
 
-// One refresh at the next business-day cutoff; no recurring polling or provider calls.
+// Refresh at the next cutoff or local midnight; no interval polling or provider calls.
 export function DashboardDispatchRefresh({nextTransitionAt}:{nextTransitionAt:string}){
   const router=useRouter();
   useEffect(()=>{

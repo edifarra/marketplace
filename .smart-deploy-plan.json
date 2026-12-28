@@ -1,15 +1,13 @@
 {
   "schemaVersion": 1,
-  "base": "9d80a9b945717df5202083518c269e3b4230848f",
+  "base": "3343ad163d9bc031607d244d6b0a49f33828c731",
   "files": [
     ".smart-deploy-plan.json",
+    "app/financeiro/page.tsx",
     "app/financeiro/screen.tsx",
-    "docs/marketplace-worker-queue-notifications.md",
     "lib/finance-screen.ts",
-    "scripts/marketplace-worker.ts",
-    "supabase/migrations/20261228163124_marketplace_worker_retry_deadlines.sql",
+    "supabase/migrations/20261228173513_finance_status_index_recovery.sql",
     "tests/finance-screen.test.ts",
-    "tests/marketplace-worker-notify.test.ts",
     "tests/marketplace-worker-queue-notifications-sql.test.mjs"
   ],
   "dependenciesChanged": false

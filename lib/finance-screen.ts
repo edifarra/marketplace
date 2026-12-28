@@ -25,6 +25,7 @@ export type RefreshWork={account:string;source:string;status:string|null;failure
 export type RefreshStatus={id:string;status:string;result:string|null;accounts:string[];processedAt:string|null;nextAttemptAt?:string|null;checkedAt?:string;work:RefreshWork[]};
 export const refreshActive=(s:RefreshStatus|null)=>!!s&&(['queued','retry','processing'].includes(s.status)||s.status==='processed'&&!s.result&&s.work.some(w=>w.status!=='complete'));
 export const refreshSucceeded=(s:RefreshStatus|null)=>!!s&&s.status==='processed'&&s.work.length>0&&s.work.every(w=>w.status==='complete');
+export const financialReadsBlocked=(s:RefreshStatus|null,requested:boolean,statusUnavailable=false)=>statusUnavailable||refreshActive(s)||(requested&&!!s&&!refreshSucceeded(s));
 export function accountRefreshStatus(s:RefreshStatus|null,account:string){
  const name=account==='ML MEI'?'ML-MEI':account;
  if(!s?.accounts.includes(name))return '—';

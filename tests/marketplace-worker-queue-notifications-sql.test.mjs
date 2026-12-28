@@ -61,6 +61,7 @@ test('future queue deadlines signal once and are recovered without exposing reco
     grant select on marketplace_activities,outgoing_marketplace_activities,marketplace_activity_history to service_role;`);
   await db.exec(readFileSync('supabase/migrations/20261218030142_marketplace_worker_queue_notifications.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/20261228163124_marketplace_worker_retry_deadlines.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261228173513_finance_status_index_recovery.sql','utf8'));
   const incoming='marketplace_worker_incoming',outgoing='marketplace_worker_outgoing';
   for(const channel of [incoming,outgoing])await db.listen(channel,payload=>signals.push([channel,payload]));
   const exec=async(sql,expected)=>{signals.length=0;await db.exec(sql);assert.deepEqual(signals,expected.map(c=>[c,'']));};
@@ -78,6 +79,14 @@ test('future queue deadlines signal once and are recovered without exposing reco
   await assert.rejects(delay('unknown'));
   const status=(await db.query('select finance_refresh_status(null) as s')).rows[0].s;
   assert.equal(status.status,'retry');assert.ok(Date.parse(status.nextAttemptAt)>Date.parse(status.checkedAt));assert.deepEqual(status.accounts,['ML-ED']);
+  // The predicates and ordering used by the compact status query can use the
+  // partial indexes without scanning unrelated webhook/history records.
+  await db.exec('set enable_seqscan=off');
+  const activityPlan=await db.query("explain (format json) select id from marketplace_activities where event_type='financial_refresh' order by (status in ('queued','retry','processing')) desc,received_at desc,id desc limit 1");
+  assert.match(JSON.stringify(activityPlan.rows),/idx_marketplace_financial_refresh_status/);
+  const historyPlan=await db.query("explain (format json) select details from marketplace_activity_history where activity_id=$1 and stage='financial_refresh_chunk'",[status.id]);
+  assert.match(JSON.stringify(historyPlan.rows),/idx_marketplace_financial_refresh_history/);
+  await db.exec('reset enable_seqscan');
   await db.exec('reset role;set role producer');
   await exec("update marketplace_activities set next_attempt_at=now()-interval '1 second'",[incoming]);
   await exec("update outgoing_marketplace_activities set status='completed'",[]);

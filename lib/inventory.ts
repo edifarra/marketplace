@@ -206,7 +206,7 @@ export async function registerMarketplaceSale(input: MarketplaceSaleInput) {
 
     await supabase.from("marketplace_activities").update({
       venda_id: vendaId,
-      ...(input.deferActivityCompletion ? {} : { status: "processed", processed_at: new Date().toISOString() })
+      ...(input.deferActivityCompletion ? {} : { status: "processed", processed_at: new Date().toISOString(), locked_at: null })
     }).eq("id", activityId).throwOnError();
     await history(activityId, input.deferActivityCompletion ? "sale_processed" : "completed", "success", { vendaId, items: items.length });
     // Toda atualizacao elegivel tenta a notificacao. A chave idempotente do

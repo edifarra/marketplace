@@ -1,14 +1,18 @@
 {
   "schemaVersion": 1,
-  "base": "3343ad163d9bc031607d244d6b0a49f33828c731",
+  "base": "ee1dbe870c8e7c5481443a15250e9bedd14642f4",
   "files": [
     ".smart-deploy-plan.json",
-    "app/financeiro/page.tsx",
-    "app/financeiro/screen.tsx",
-    "lib/finance-screen.ts",
-    "supabase/migrations/20261228173513_finance_status_index_recovery.sql",
-    "tests/finance-screen.test.ts",
-    "tests/marketplace-worker-queue-notifications-sql.test.mjs"
+    "docs/gmud-retencao-operacional-reclamacoes.md",
+    "docs/retention-fixtures/retention-operational-case-history-activation.sql",
+    "docs/retention-fixtures/retention-real-message-policy.sql",
+    "docs/retention-fixtures/retention-real-schema.sql",
+    "docs/retention-operational-case-history-archive.test.py",
+    "lib/inventory.ts",
+    "supabase/migrations/20261228210137_retention_operational_case_history_30d.sql",
+    "tests/retention-operational-case-history-postgres.test.mjs",
+    "tests/retention-operational-case-history-sql.test.mjs",
+    "tests/retention-real-schema-postgres.test.mjs"
   ],
   "dependenciesChanged": false
 }

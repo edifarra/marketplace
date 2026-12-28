@@ -3,10 +3,10 @@ const BRT_OFFSET_MS = 3 * 60 * 60 * 1000;
 const MINIMUM = Date.parse("2026-10-01T03:00:00.000Z");
 const MAX_CHUNK_MS = 31 * BRT_DAY_MS;
 const REQUIRED_SOURCES = ["mp_settlement_report", "mp_payments"] as const;
-const IMPORTER_ACCOUNTS: Record<string, string> = { "ML-ED": "ML-ED", "ML-GI": "ML-GI", "ML-MEI": "ML MEI" };
+const IMPORTER_ACCOUNTS: Record<string, string> = { "ML-ED": "ML-ED", "ML-GI": "ML-GI", "ML-MEI": "ML MEI", "SP-ED": "SP-ED", "SP-GI": "SP-GI" };
 export function importerAccountName(account: string) {
   const mapped = IMPORTER_ACCOUNTS[account];
-  if (!mapped) throw new Error("Invalid Mercado Livre account");
+  if (!mapped) throw new Error("Invalid marketplace account");
   return mapped;
 }
 type Run = {
@@ -14,12 +14,13 @@ type Run = {
   summary?: { accounts?: Array<{ account: string; sources?: Array<Record<string, any>> }> };
 };
 export function planFinancialRefresh(input: {
-  accounts: string[]; start: string | null; end: string | null; runs: Run[]; now?: number; source?: typeof REQUIRED_SOURCES[number];
+  accounts: string[]; start: string | null; end: string | null; runs: Run[]; now?: number; source?: typeof REQUIRED_SOURCES[number] | "shopee_wallet";
 }) {
   const { accounts, start, end, runs, now = Date.now() } = input;
-  if (!Array.isArray(accounts) || !accounts.length || accounts.some(a => !["ML-ED", "ML-GI", "ML-MEI"].includes(a)) || new Set(accounts).size !== accounts.length)
-    throw new Error("Invalid Mercado Livre accounts");
+  if (!Array.isArray(accounts) || !accounts.length || accounts.some(a => !["ML-ED", "ML-GI", "ML-MEI", "SP-ED", "SP-GI"].includes(a)) || new Set(accounts).size !== accounts.length)
+    throw new Error("Invalid marketplace accounts");
   const explicit = Boolean(start || end);
+  if (!explicit && accounts.some(a => a.startsWith("SP-"))) throw new Error("Shopee requires explicit period");
   if (explicit && (!start || !end)) throw new Error("Both start and end are required for a fixed period");
   const endMs = explicit ? Date.parse(end!) : now;
   if (!Number.isFinite(endMs) || endMs > now || endMs <= MINIMUM) throw new Error("Invalid financial refresh end");
@@ -62,7 +63,7 @@ function contiguousEnd(account: string, source: string, runs: Run[]) {
 // Each source has its own contiguous cursor. Partial runs can still prove a
 // successful source; warnings and gaps never establish full coverage.
 export function planFinancialRefreshWork(input: Parameters<typeof planFinancialRefresh>[0]) {
-  return input.accounts.flatMap(account => REQUIRED_SOURCES.flatMap(source => {
+  return input.accounts.flatMap(account => (account.startsWith("SP-") ? ["shopee_wallet"] as const : REQUIRED_SOURCES).flatMap(source => {
     return planFinancialRefresh({...input, accounts:[account], source}).periods.map(period => ({account,source,period}));
   }));
 }

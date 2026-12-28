@@ -1,17 +1,22 @@
 {
   "schemaVersion": 1,
-  "base": "fefb80ad9811e60870ea57034369768f18324b20",
+  "base": "0f1ae4c85d6a1b27d249895aeed0dbc24748f755",
   "files": [
     ".smart-deploy-plan.json",
-    "app/components/sidebar-navigation.tsx",
     "app/financeiro/actions.ts",
     "app/financeiro/page.tsx",
     "app/financeiro/screen.module.css",
     "app/financeiro/screen.tsx",
+    "docs/gmud-financeiro-v2.md",
     "lib/finance-screen.ts",
-    "supabase/migrations/20261228140000_finance_expenses.sql",
+    "lib/financial-refresh-planner.ts",
+    "lib/financial-refresh-queue.ts",
+    "scripts/refresh-shopee-finance.mjs",
+    "supabase/migrations/20261228154540_finance_on_demand_v2.sql",
     "tests/finance-expenses-sql.test.mjs",
-    "tests/finance-screen.test.ts"
+    "tests/finance-screen.test.ts",
+    "tests/financial-refresh-planner.test.ts",
+    "tests/financial-refresh-queue.test.ts"
   ],
   "dependenciesChanged": false
 }

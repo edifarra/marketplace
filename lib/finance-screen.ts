@@ -21,3 +21,26 @@ export function monthWindow(month:string,now=new Date()){
 }
 export const currency=(cents:number)=> (cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 export const moneyCents=(value:number|null)=>value==null?null:Math.round(Number(value)*100);
+export type RefreshWork={account:string;source:string;status:string|null;failureKind:string|null;warning:string|null};
+export type RefreshStatus={id:string;status:string;result:string|null;accounts:string[];processedAt:string|null;work:RefreshWork[]};
+export const refreshActive=(s:RefreshStatus|null)=>!!s&&(['queued','retry','processing'].includes(s.status)||s.status==='processed'&&!s.result&&s.work.some(w=>w.status!=='complete'));
+export const refreshSucceeded=(s:RefreshStatus|null)=>!!s&&s.status==='processed'&&s.work.length>0&&s.work.every(w=>w.status==='complete');
+export function accountRefreshStatus(s:RefreshStatus|null,account:string){
+ const name=account==='ML MEI'?'ML-MEI':account;
+ if(!s?.accounts.includes(name))return '—';
+ const work=s.work.filter(w=>w.account===name);
+ if(work.length&&work.every(w=>w.status==='complete'))return work.some(w=>w.warning)?'Atualizado com ressalvas':'Atualizado';
+ if(work.some(w=>w.failureKind==='definitive')||s.status==='error')return 'Falha';
+ return refreshActive(s)?'Em processamento':'Incompleto';
+}
+export function statementWindow(month:string,offset=0,now=new Date()){
+ if(!Number.isSafeInteger(offset)||offset<0||offset>40||offset%10!==0)throw new Error('Intervalo inválido.');
+ const bounds=monthWindow(month),minimum=Date.parse(bounds.start),maximum=Math.min(Date.parse(bounds.end),Date.parse(localDay(now)+'T03:00:00.000Z')+86400000);
+ const end=maximum-offset*86400000,start=Math.max(minimum,end-10*86400000);
+ return {start:new Date(start).toISOString(),end:new Date(Math.max(start,end)).toISOString(),hasMore:start>minimum&&end>start};
+}
+const movementLabels:Record<string,string>={
+ SETTLEMENT:'Pagamento aprovado',SETTLEMENT_SHIPPING:'Crédito de envio',REFUND:'Reembolso',DISPUTE:'Contestação / reclamação',DISPUTE_SHIPPING:'Contestação de envio',CASHBACK:'Cashback',PAYOUT:'Transferência / saque',PAYOUTS:'Transferência / saque',
+ ESCROW_VERIFIED_ADD:'Recebimento de venda',ESCROW_VERIFIED_MINUS:'Débito de venda',ADJUSTMENT_FOR_RR_AFTER_ESCROW_VERIFIED:'Ajuste por reembolso / devolução',WITHDRAWAL_CREATED:'Saque solicitado',WITHDRAWAL_COMPLETED:'Saque concluído'
+};
+export function movementDescription(m:Pick<Movement,'movement_type'|'group_kind'>){return m.group_kind==='yield'?'Rendimento financeiro':m.group_kind==='flex'?'Boleto FLEX':movementLabels[m.movement_type]??m.movement_type;}

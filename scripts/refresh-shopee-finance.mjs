@@ -12,21 +12,23 @@ nextEnv.loadEnvConfig(process.cwd(), false, {info(){},error(){}});
 const args=process.argv.slice(2);
 const flag=k=>args.includes(k);
 const param=k=>args.find(x=>x.startsWith(k+'='))?.slice(k.length+1);
-if(args.some(x=>!['--dry-run','--write','--apply-sales','--stored-only'].includes(x)&&!['--start=','--end=','--accounts='].some(p=>x.startsWith(p))))throw Error('Unknown option');
+if(args.some(x=>!['--dry-run','--write','--apply-sales','--stored-only','--wallet-only'].includes(x)&&!['--start=','--end=','--accounts=','--run-id=','--sources='].some(p=>x.startsWith(p))))throw Error('Unknown option');
 if(new Set(args.map(x=>x.split('=')[0])).size!==args.length)throw Error('Duplicate argument');
-const write=flag('--write'), apply=flag('--apply-sales'), stored=flag('--stored-only');
+const write=flag('--write'), apply=flag('--apply-sales'), stored=flag('--stored-only'), walletOnly=flag('--wallet-only');
+if(walletOnly&&(apply||stored)||param('--sources')&&(!walletOnly||param('--sources')!=='shopee_wallet')||param('--run-id')&&!walletOnly)throw Error('Invalid wallet-only options');
 if(write&&flag('--dry-run')||apply&&!write||stored&&write)throw Error('Choose dry-run or --write [--apply-sales]; stored-only is read-only');
 const parseDate=(str)=>str&&/(Z|[+-]\d{2}:\d{2})$/.test(str)?Date.parse(str):NaN;
 const start=parseDate(param('--start')),end=parseDate(param('--end'));
-if(!Number.isFinite(start)||!Number.isFinite(end)||start<Date.parse('2026-10-01T03:00:00Z')||end<=start||end-start>31*86400000||end>Date.now()||start%1000||end%1000)throw Error('Explicit zoned second-precision period required, <=31 days, not future');
+if(!Number.isFinite(start)||!Number.isFinite(end)||start<Date.parse('2026-10-01T03:00:00Z')||end<=start||end-start>31*86400000||end>Date.now()||start%1000||(!walletOnly&&end%1000))throw Error('Explicit zoned second-precision period required, <=31 days, not future');
 const window={start:new Date(start).toISOString(),end:new Date(end).toISOString()};
 const names=(param('--accounts')||'SP-ED,SP-GI').split(',');
 if(!names.length||new Set(names).size!==names.length||names.some(n=>!['SP-ED','SP-GI'].includes(n)))throw Error('Invalid account list');
 const expectedProject='ukfefrdaivqzxeeknmqr.supabase.co';
 if(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).hostname!==expectedProject)throw Error('Unexpected Supabase project');
 const db=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
-const runId=randomUUID();
-const summary={runId,mode:stored?'stored_only':write?'write':'dry-run',applySales:apply,window,accounts:[],collectorVersion:'shopee-refresh-v2'};
+const runId=param('--run-id')||randomUUID();
+if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(runId))throw Error('Invalid run ID');
+const summary={runId,mode:stored?'stored_only':write?'write':'dry-run',applySales:apply,window,accounts:[],collectorVersion:walletOnly?'shopee-wallet-v1':'shopee-refresh-v2'};
 const host='https://partner.shopeemobile.com';
 const read=async q=>{const r=await q;if(r.error)throw Error('Database failure: '+r.error.code);return r.data;};
 const chunk=(rows,size)=>Array.from({length:Math.ceil(rows.length/size)},(_,i)=>rows.slice(i*size,(i+1)*size));
@@ -73,12 +75,13 @@ async function preserve(rows,out) {
   if(!write)return rows;
   const result=[];
   for(const part of chunk(rows,100)){
-    const saved=await read(db.from('financial_statement_entries').upsert(part,{onConflict:'account_id,source,semantic,external_id,transaction_type,payload_sha256',ignoreDuplicates:true}).select('*'));
+    const projection=walletOnly?'id,external_id,semantic,transaction_type,payload_sha256':'*';
+    const saved=await read(db.from('financial_statement_entries').upsert(part,{onConflict:'account_id,source,semantic,external_id,transaction_type,payload_sha256',ignoreDuplicates:true}).select(projection));
     out.inserted+=saved.length;
     const byId=new Map(saved.map(x=>[x.id,x]));
     const missing=part.filter(r=>!byId.has(r.id));
     if(missing.length){
-      const existing=await read(db.from('financial_statement_entries').select('*').eq('account_id',part[0].account_id).eq('source',part[0].source).in('external_id',[...new Set(missing.map(x=>x.external_id))]));
+      const existing=await read(db.from('financial_statement_entries').select(projection).eq('account_id',part[0].account_id).eq('source',part[0].source).in('external_id',[...new Set(missing.map(x=>x.external_id))]));
       for(const r of missing){
         const match=existing.find(x=>x.external_id===r.external_id&&x.semantic===r.semantic&&x.transaction_type===null&&x.payload_sha256===r.payload_sha256);
         if(!match)throw Error('Snapshot replay not verified');
@@ -95,7 +98,7 @@ async function list(a,kind,out){
   const wallet=kind==='wallet',source=wallet?'shopee_wallet':'shopee_escrow', listKey=wallet?'transaction_list':'escrow_list';
   const selected=[],seen=new Map();
   for(let from=start/1000;from<end/1000;from+=7*86400) {
-    const to=Math.min(end/1000,from+7*86400)-1;
+    const to=Math.min(Math.ceil(end/1000),from+7*86400)-1;
     let previousPageHash=null;
     for(let page=1;page<=1000;page++) {
       const query={page_size:100,page_no:page,...(wallet?{create_time_from:from,create_time_to:to}:{release_time_from:from,release_time_to:to})};
@@ -254,7 +257,7 @@ if(write)await read(db.from('financial_import_runs').insert({id:runId,period_sta
 for(const a of accounts){
   const out={account:a.name,status:'running',requests:{},inserted:0,replayed:0,detailReused:0,previewReleaseReused:0,previewRequests:0,previewDeferred:0,previewFailed:0,previewAvailable:0,staleDetails:0,conflicts:0,confirmed:0,pending:0,invoiceVerified:0,invoiceMissing:0,missingOrder:0,falseFreightCandidates:0,plannedUpdates:0,protectedLegacy:0,salesUpdated:0,concurrent:0};
   summary.accounts.push(out);
-  try{await financeAccount(a,out);}catch(e){out.status='partial';out.error=e instanceof Error?e.message:'Unexpected failure';}
+  try{if(walletOnly){const wallet=await list(a,'wallet',out);out.wallet=wallet.length;out.status='complete';out.sources=[{source:'shopee_wallet',status:'complete',coverage:window,inserted:out.inserted,replayed:out.replayed}];}else await financeAccount(a,out);}catch(e){out.status='partial';out.error=e instanceof Error?e.message:'Unexpected failure';if(walletOnly)out.sources=[{source:'shopee_wallet',status:'failed',failureKind:/network failure|HTTP (429|5\d\d)|expired/i.test(out.error)?'retryable':'definitive'}];}
   console.log(JSON.stringify(out));
 }
 summary.status=summary.accounts.every(a=>a.status==='complete')?'complete':'partial';

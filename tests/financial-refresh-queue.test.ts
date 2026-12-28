@@ -5,7 +5,7 @@ import { processFinancialRefreshActivity } from '../lib/financial-refresh-queue'
 function fixture() {
  const history:any[]=[];const runs:any[]=[];const updates:any[]=[];const calls:any[]=[];const outcomes:any[]=[];
  const db:any={from(table:string){let stage:string|undefined;return {
-  select(){return this},eq(k:string,v:any){if(k==='stage')stage=v;return this},order(){return this},limit(){return this},range(){return this},
+  select(){return this},eq(k:string,v:any){if(k==='stage')stage=v;return this},order(){return this},limit(){return this},range(){return this},in(){return this},
   update(p:any){updates.push({table,...p});return this},
   async throwOnError(){return {data:table==='financial_import_runs'?runs:table==='marketplace_activity_history'?history.filter(h=>h.stage===stage):[]}}
  }}};
@@ -13,7 +13,7 @@ function fixture() {
  complete:async(...args:any[])=>outcomes.push(['complete',...args]),fail:async(...args:any[])=>outcomes.push(['fail',...args]),
  execute:async(_exe:string,args:string[])=>{
   const get=(name:string)=>args.find(a=>a.startsWith(name+'='))!.slice(name.length+1);
-  const account=get('--accounts'),source=get('--sources'),runId=get('--run-id');calls.push({account,source,start:get('--start'),end:get('--end')});
+  const account=get('--accounts'),source=get('--sources'),runId=get('--run-id');calls.push({script:args[0],args,account,source,start:get('--start'),end:get('--end')});
   const waiting=source==='mp_settlement_report'&&account==='ML-GI';
   const blocked=source==='mp_settlement_report'&&account==='ML MEI';
   const result={runId,status:waiting||blocked?'partial':'complete',accounts:[{account,sources:[{source,status:waiting?'waiting':blocked?'blocked':'complete',failureKind:waiting?'waiting':blocked?'definitive':undefined,coverage:{start:get('--start'),end:get('--end')}}]}]};
@@ -63,4 +63,14 @@ it('worker passes only the explicit interval, independent of history, and preser
  await processFinancialRefreshActivity(activity,f.deps);
  assert.equal(f.calls.length,1);assert.equal(f.calls[0].start,start);
  assert.equal(activity.raw_payload.start,start);assert.equal(activity.raw_payload.end,end);
+});
+
+it('Shopee executes wallet-only for each account, no sale writes, and shares the worker terminal result',async()=>{
+ const f=fixture();
+ await processFinancialRefreshActivity({id:'sp',attempt_count:1,raw_payload:{accounts:['ML-ED','SP-ED','SP-GI'],start:'2026-12-01T03:00:00Z',end:'2026-12-13T18:42:23.456Z'}},f.deps);
+ assert.equal(f.calls.length,4);
+ const sp=f.calls.filter(c=>c.source==='shopee_wallet');
+ assert.equal(sp.length,2);
+ for(const c of sp){assert.equal(c.script,'scripts/refresh-shopee-finance.mjs');assert.ok(c.args.includes('--wallet-only'));assert.ok(!c.args.includes('--apply-sales'));assert.equal(c.end,'2026-12-13T18:42:23.456Z');}
+ assert.equal(f.outcomes[0][0],'complete');assert.equal(f.history.filter(h=>h.stage==='financial_refresh_chunk').length,4);
 });

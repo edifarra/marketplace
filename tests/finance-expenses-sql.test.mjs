@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
+const v2=await readFile(new URL('../supabase/migrations/20261228154540_finance_on_demand_v2.sql',import.meta.url),'utf8');
 const sql=await readFile(new URL('../supabase/migrations/20261228140000_finance_expenses.sql',import.meta.url),'utf8');
 test('atomic expense operations, snapshot membership, role restrictions',async()=>{
  if(!process.env.PGLITE_MODULE)return;
@@ -13,6 +14,10 @@ test('atomic expense operations, snapshot membership, role restrictions',async()
  create table venda(id uuid primary key,order_id text,marketplace text,raw_data jsonb);
  create table marketplace_payment_finance(account_id uuid,payment_id text,sale_id uuid,order_id_official text,net_received_amount numeric,observed_at timestamptz,currency text,status text,current_snapshot jsonb,effective_release_at timestamptz,predicted_release_at timestamptz,transaction_amount_refunded numeric);`);
  await db.exec(sql);
+ await db.exec(`create table marketplace_activities(id uuid primary key default gen_random_uuid(),marketplace text,event_type text,external_event_id text,raw_payload jsonb,status text,received_at timestamptz default now(),processed_at timestamptz);
+ create table marketplace_activity_history(id uuid primary key default gen_random_uuid(),activity_id uuid,stage text,status text,details jsonb,created_at timestamptz default clock_timestamp());
+ create function public.enqueue_marketplace_activity_idempotently(text,text,text,text,text,text,text,jsonb,text,timestamptz,timestamptz) returns table(id uuid,status text,duplicated boolean) language sql as $$ insert into marketplace_activities(marketplace,event_type,external_event_id,status,raw_payload) values($1,$2,$3,$6,$8) returning id,status,false $$;`);
+ await db.exec(v2);
  const cat=(await db.query("insert into finance_expense_categories(name) values('Embalagens') returning id")).rows[0].id;
  const saved=(await db.query("select save_finance_expense(null,$1,'',10001,3,true,'2027-01-31',null) id",[cat])).rows[0].id;
  const rows=(await db.query('select amount_cents,due_date::text from finance_expense_entries order by installment')).rows;
@@ -27,6 +32,20 @@ test('atomic expense operations, snapshot membership, role restrictions',async()
  for(const [id,amount] of [[old,10],[fresh,20]])await db.query("insert into financial_statement_entries values($1,$2,'ML-ED','mp_settlement_report','account_transaction','x','2026-12-08T12:00:00Z',$3,'SETTLEMENT','{\"ORDER_ID\":\"123\"}','2026-12-09T12:00:00Z')",[id,account,amount]);
  for(const [id,dated] of [[old,'2026-12-10'],[fresh,'2026-12-11']])await db.query("insert into financial_import_runs values(gen_random_uuid(),'2026-12-01','2026-12-10',$1,'complete',$2)",[dated,JSON.stringify({accounts:[{account:'ML-ED',sources:[{source:'mp_settlement_report',status:'complete',selectedEntryIds:[id],selectedReport:{date_created:dated}}]}]})]);
  const statement=(await db.query("select * from finance_statement('2026-12-01','2026-12-31')")).rows;assert.equal(statement.length,1);assert.equal(statement[0].id,fresh);assert.equal(statement[0].sale_code,'123');
+ const months=(await db.query("select * from finance_expense_months()")).rows;assert.equal(months.length,12);assert.equal(Number(months[0].amount_cents),100);
+ const expenseGroups=(await db.query("select * from finance_expense_groups('2027-01-01','2027-02-01')")).rows;assert.equal(Number(expenseGroups[0].amount_cents),100);
+ const totals=(await db.query("select * from finance_account_totals('2026-12-01','2026-12-31')")).rows;assert.equal(Number(totals[0].credits),2000);
+ const groups=(await db.query("select * from finance_month_groups('2026-12-01','2026-12-31')")).rows;assert.equal(Number(groups[0].amount_cents),2000);assert.equal(groups[0].group_kind,'sale');
+ const request='11111111-1111-4111-8111-111111111111',all=['ML-ED','ML-GI','ML-MEI','SP-ED','SP-GI'],start='2026-12-01T03:00:00Z',end='2026-12-13T03:00:00Z';
+ const run=(await db.query('select * from request_financial_refresh($1,$2,$3,$4)',[request,all,start,end])).rows[0];
+ assert.equal(run.status,'queued');assert.equal((await db.query('select * from request_financial_refresh($1,$2,$3,$4)',[request,all,start,end])).rows[0].duplicated,true);
+ await assert.rejects(db.query("select * from request_financial_refresh(gen_random_uuid(),array['SP-ED'],null,null)"));
+ await assert.rejects(db.query("select * from request_financial_refresh(gen_random_uuid(),array['SP-ED'],$1,$2)",[start,end]));
+ const plan={work:[{account:'SP-ED',source:'shopee_wallet',period:{start,end}},{account:'SP-GI',source:'shopee_wallet',period:{start,end}}]};
+ await db.query("insert into marketplace_activity_history(activity_id,stage,status,details) values($1,'financial_refresh_plan','planned',$2)",[run.id,JSON.stringify(plan)]);
+ await db.query("insert into marketplace_activity_history(activity_id,stage,status,details) values($1,'financial_refresh_chunk','complete',$2)",[run.id,JSON.stringify({...plan.work[0],sourceStatus:'complete'})]);
+ const status=(await db.query('select finance_refresh_status($1) as s',[run.id])).rows[0].s;assert.equal(status.accounts.length,5);assert.equal(status.work.length,2);assert.equal(status.work.filter(w=>w.status==='complete').length,1);
+ const grants=(await db.query("select has_function_privilege('anon','finance_refresh_status(uuid)','execute') as anon,has_function_privilege('authenticated','finance_month_groups(timestamptz,timestamptz)','execute') as auth,has_function_privilege('service_role','finance_refresh_status(uuid)','execute') as service")).rows[0];assert.deepEqual(grants,{anon:false,auth:false,service:true});
  await db.exec('set role authenticated');await assert.rejects(db.query('select * from finance_expenses'));await assert.rejects(db.query("select * from finance_statement('2026-12-01','2026-12-31')"));
  }finally{await db.close();}
 });

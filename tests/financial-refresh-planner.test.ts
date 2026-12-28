@@ -15,7 +15,8 @@ function run(account: string, source: string, start: string, end: string, status
 describe("financial refresh planning", () => {
   it("maps the public ML-MEI label to the importer's configured account name", () => {
     assert.equal(importerAccountName("ML-MEI"), "ML MEI");
-    assert.throws(() => importerAccountName("SP-ED"));
+    assert.equal(importerAccountName("SP-ED"), "SP-ED");
+    assert.throws(() => importerAccountName("unknown"));
   });
 
   it("validates individual and combined Mercado Livre account selections", () => {
@@ -68,4 +69,13 @@ it('does not bridge even a subsecond historical gap',()=>{
  const runs=[run('ML-GI','mp_payments','2026-10-01T03:00:00Z','2026-11-01T03:00:00Z'),run('ML-GI','mp_payments','2026-11-01T03:00:00.500Z','2026-12-10T03:00:00Z')];
  const work=planFinancialRefreshWork({accounts:['ML-GI'],start:null,end:null,runs,now});
  assert.equal(work.find(w=>w.source==='mp_payments')?.period.start,'2026-10-25T03:00:00.000Z');
+});
+
+it('five accounts use six existing ML sources and wallet-only SP sources within the fixed window',()=>{
+ const start='2026-12-01T03:00:00.000Z',end='2026-12-13T19:20:00.321Z';
+ const work=planFinancialRefreshWork({accounts:['ML-ED','ML-GI','ML-MEI','SP-ED','SP-GI'],start,end,runs:[],now});
+ assert.equal(work.length,8);
+ assert.deepEqual(work.filter(w=>w.account.startsWith('SP-')).map(w=>w.source),['shopee_wallet','shopee_wallet']);
+ assert.ok(work.every(w=>w.period.start===start&&w.period.end===end));
+ assert.throws(()=>planFinancialRefreshWork({accounts:['SP-ED'],start:null,end:null,runs:[],now}));
 });

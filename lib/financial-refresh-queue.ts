@@ -8,7 +8,7 @@ const defaultHistory = appendActivityHistory;
 const defaultComplete = completeQueuedActivity;
 const defaultFail = failQueuedActivity;
 const execFileAsync = promisify(execFile);
-const ACCOUNTS = new Set(["ML-ED", "ML-GI", "ML-MEI"]);
+const ACCOUNTS = new Set(["ML-ED", "ML-GI", "ML-MEI", "SP-ED", "SP-GI"]);
 const MAX_REPORT_BYTES = 16 * 1024 * 1024;
 const IMPORTER = "scripts/import-financial-refresh.mjs";
 const activeFinancialRefreshes = new Set<string>();
@@ -49,7 +49,8 @@ export async function processFinancialRefreshActivity(activity: Record<string, a
   const db = dependencies.db || supabaseAdmin();
   await recoverInterruptedRuns(activity, db);
   const runs: Array<{ id: string; status: string; summary?: any }> = [];
-  for (let offset = 0; ; offset += 1000) {
+  // An explicitly requested period needs no historical coverage scan.
+  if (!start) for (let offset = 0; ; offset += 1000) {
     const page = await db.from("financial_import_runs").select("id,status,summary")
       .order("started_at", { ascending: true }).range(offset, offset + 999).throwOnError();
     runs.push(...(page.data || []));
@@ -66,6 +67,13 @@ export async function processFinancialRefreshActivity(activity: Record<string, a
   if (!previousPlan.data?.length) await appendActivityHistory(String(activity.id), "financial_refresh_plan", "planned", {end:cutoff,work});
   const chunks = await db.from("marketplace_activity_history").select("details")
     .eq("activity_id",String(activity.id)).eq("stage","financial_refresh_chunk").throwOnError();
+  if (start) {
+    const ids = [...new Set<string>((chunks.data || []).map((c:any)=>c.details).filter((c:any)=>c.sourceStatus==="complete" || c.failureKind==="definitive").map((c:any)=>String(c.financialImportRunId)))];
+    for (let i=0;i<ids.length;i+=100) {
+      const saved = await db.from("financial_import_runs").select("id,status,summary").in("id",ids.slice(i,i+100)).throwOnError();
+      runs.push(...(saved.data || []));
+    }
+  }
   const stopped = new Set<string>();
   let waiting = false, retryable = false, definitive = false;
   const runIds: string[] = [];
@@ -101,8 +109,9 @@ export async function processFinancialRefreshActivity(activity: Record<string, a
       }
       const runId = randomUUID();
       runIds.push(runId);
-      const args = [IMPORTER, "--write", "--generate-reports", `--accounts=${importerAccountName(account)}`, `--sources=${source}`,
+      const args = [ ...(source === "shopee_wallet" ? ["scripts/refresh-shopee-finance.mjs", "--write", "--wallet-only"] : [IMPORTER, "--write", "--generate-reports"]), `--accounts=${importerAccountName(account)}`, `--sources=${source}`,
         `--start=${period.start}`, `--end=${period.end}`, `--run-id=${runId}`];
+      await appendActivityHistory(String(activity.id), "financial_refresh_started", "processing", {account,source,period});
       let summary: RefreshResult;
       try {
         const result = await execute(process.execPath, args, {
@@ -125,7 +134,7 @@ export async function processFinancialRefreshActivity(activity: Record<string, a
       const results = summary.accounts.find(item=>item.account===importerAccountName(account))?.sources || [];
       await appendActivityHistory(String(activity.id), "financial_refresh_chunk", summary.status, {
         financialImportRunId:summary.runId,account,source,period,status:summary.status,
-        sourceStatus:results[0]?.status, failureKind:results[0]?.failureKind
+        sourceStatus:results[0]?.status, failureKind:results[0]?.failureKind, warning:results[0]?.coverageWarning ? "coverage" : undefined
       });
       if (!results.length || summary.status === "failed") {
         definitive = true; stopped.add(key);

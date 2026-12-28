@@ -1,18 +1,17 @@
 {
   "schemaVersion": 1,
-  "base": "e490fc08fa745c5ce5329f3cfda94da461cb0913",
+  "base": "fefb80ad9811e60870ea57034369768f18324b20",
   "files": [
     ".smart-deploy-plan.json",
-    "app/api/products/images/prepare/route.ts",
-    "app/produtos/[id]/page.tsx",
-    "app/produtos/actions.ts",
-    "app/produtos/page.tsx",
-    "lib/drive-photo-processing.ts",
-    "lib/marketplace-image-validation.ts",
-    "lib/product-sender.ts",
-    "tests/drive-photo-processing.test.ts",
-    "tests/product-photo-recovery-flow.test.ts",
-    "tests/tiny-retired-links.test.ts"
+    "app/components/sidebar-navigation.tsx",
+    "app/financeiro/actions.ts",
+    "app/financeiro/page.tsx",
+    "app/financeiro/screen.module.css",
+    "app/financeiro/screen.tsx",
+    "lib/finance-screen.ts",
+    "supabase/migrations/20261228140000_finance_expenses.sql",
+    "tests/finance-expenses-sql.test.mjs",
+    "tests/finance-screen.test.ts"
   ],
   "dependenciesChanged": false
 }

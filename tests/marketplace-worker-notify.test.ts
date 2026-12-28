@@ -29,8 +29,21 @@ test("notification worker drains each lane, retains a signal during an empty cap
   let duringEmptyCapture: (() => void) | undefined;
   let whileIncomingBusy: (() => Promise<void>) | undefined;
   const calls: string[] = [];
+  const deadlines: Record<"incoming"|"outgoing", number[]> = {incoming:[],outgoing:[]};
+  const deadlineReads: string[] = [];
+  function due(queue: "incoming"|"outgoing") {
+    const count=deadlines[queue].filter(at=>at<=Date.now()).length;
+    deadlines[queue]=deadlines[queue].filter(at=>at>Date.now());
+    return count;
+  }
   const mocks: Record<string, unknown> = {
     "@next/env": { loadEnvConfig() {} },
+    "../lib/supabase-admin": { supabaseAdmin:()=>({async rpc(name:string,args:{p_queue:"incoming"|"outgoing"}){
+      assert.equal(name,"marketplace_queue_next_delay_ms");
+      deadlineReads.push(args.p_queue);
+      const next=Math.min(...deadlines[args.p_queue]);
+      return {data:Number.isFinite(next)?Math.max(0,next-Date.now()):null,error:null};
+    }}) },
     "./marketplace-worker-defaults.json": defaults,
     "./marketplace-queue-listener": {
       startMarketplaceQueueListener(_url: string, _ca: string, onReady: typeof ready, onQueue: typeof signal) {
@@ -43,6 +56,7 @@ test("notification worker drains each lane, retains a signal during an empty cap
       async processMarketplaceQueue(limit: number, options: { includeFinancialRefresh: boolean }) {
         assert.equal(options.includeFinancialRefresh, true);
         calls.push("incoming");
+        incomingWork += due("incoming");
         const claimed = Math.min(limit, incomingWork);
         incomingWork -= claimed;
         if (claimed > 0) await whileIncomingBusy?.();
@@ -53,6 +67,7 @@ test("notification worker drains each lane, retains a signal during an empty cap
     "../lib/outgoing-activities": {
       async processOutgoingActivities(limit: number) {
         calls.push("outgoing");
+        outgoingWork += due("outgoing");
         const claimed = Math.min(limit, outgoingWork);
         outgoingWork -= claimed;
         return { claimed, completed: claimed, failed: 0 };
@@ -153,11 +168,60 @@ test("notification worker drains each lane, retains a signal during an empty cap
   assert.equal(count("incoming"), 7);
   assert.equal(count("outgoing"), 7);
 
+  // A persisted future retry wakes the lane without a notification at its due time.
+  const start=Date.now();
+  deadlines.incoming.push(start+300_000);
+  deadlines.outgoing.push(start+180_000);
+  ready(); // startup/reconnect reads durable deadlines
+  await flush();
+  const beforeIncoming=count("incoming"),beforeOutgoing=count("outgoing"),beforeReads=deadlineReads.length;
+  t.mock.timers.tick(179_999);
+  await flush();
+  assert.equal(count("incoming"),beforeIncoming);
+  assert.equal(count("outgoing"),beforeOutgoing);
+  assert.equal(deadlineReads.length,beforeReads);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(count("outgoing"),beforeOutgoing+2);
+  assert.equal(count("incoming"),beforeIncoming);
+  // A fresh immediate sale is never deferred to an existing future retry.
+  incomingWork=1;
+  signal("incoming");
+  await flush();
+  assert.equal(count("incoming"),beforeIncoming+2);
+  t.mock.timers.tick(120_000);
+  await flush();
+  assert.equal(count("incoming"),beforeIncoming+4);
+  assert.equal(deadlines.incoming.length,0);
+  assert.equal(deadlines.outgoing.length,0);
+  // New future deadlines while idle arrive via normal signals, and an earlier
+  // deadline replaces the current timer without waiting for the hourly sweep.
+  const idleAt=Date.now();
+  deadlines.incoming.push(idleAt+60_000);
+  signal("incoming");
+  await flush();
+  deadlines.incoming.push(idleAt+20_000);
+  signal("incoming");
+  await flush();
+  const countBeforeDue=count("incoming"), readsBeforeDue=deadlineReads.length;
+  t.mock.timers.tick(19_999);
+  await flush();
+  assert.equal(count("incoming"),countBeforeDue);
+  assert.equal(deadlineReads.length,readsBeforeDue);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(count("incoming"),countBeforeDue+2);
+  t.mock.timers.tick(40_000);
+  await flush();
+  assert.equal(count("incoming"),countBeforeDue+4);
+  assert.equal(deadlines.incoming.length,0);
+  assert.equal(deadlines.outgoing.length,0);
+  const finalIncoming=count("incoming"),finalOutgoing=count("outgoing");
   subprocess.emit("SIGTERM");
   await flush();
   assert.ok(closed);
   t.mock.timers.tick(hour);
   await flush();
-  assert.equal(count("incoming"), 7);
-  assert.equal(count("outgoing"), 7);
+  assert.equal(count("incoming"), finalIncoming);
+  assert.equal(count("outgoing"), finalOutgoing);
 });

@@ -21,3 +21,11 @@ test('worker state does not equate a completed source to a completed request',()
  assert.equal(movementDescription({group_kind:'sale',movement_type:'ESCROW_VERIFIED_ADD'}),'Recebimento de venda');
  assert.equal(movementDescription({group_kind:'yield',movement_type:'SETTLEMENT'}),'Rendimento financeiro');
 });
+test('waiting reports and future retries remain active without permitting financial reload',()=>{
+ const status:RefreshStatus={id:'retry',status:'retry',result:null,processedAt:null,nextAttemptAt:'2026-12-28T16:30:00Z',checkedAt:'2026-12-28T16:25:00Z',accounts:['ML-ED','SP-GI'],work:[{account:'ML-ED',source:'mp_settlement_report',status:'waiting',failureKind:'waiting',warning:null},{account:'SP-GI',source:'shopee_wallet',status:'complete',failureKind:null,warning:null}]};
+ assert.equal(refreshActive(status),true);assert.equal(refreshSucceeded(status),false);
+ assert.equal(accountRefreshStatus(status,'ML-ED'),'Aguardando relatório');
+ assert.equal(accountRefreshStatus(status,'SP-GI'),'Atualizado');
+ status.work[0].failureKind='retryable';assert.equal(accountRefreshStatus(status,'ML-ED'),'Aguardando retentativa');
+ status.status='processing';assert.equal(accountRefreshStatus(status,'ML-ED'),'Em processamento');
+});

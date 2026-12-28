@@ -49,3 +49,42 @@ test('queue signals are scoped, transactional and emitted only when work becomes
     await db.close();
   }
 });
+test('future queue deadlines signal once and are recovered without exposing records',async()=>{
+ const {PGlite}=await import(pathToFileURL(process.env.PGLITE_MODULE).href);
+ const db=new PGlite(),signals=[];
+ try{
+  await db.exec(`create role anon;create role authenticated;create role service_role;create role producer;
+    create table marketplace_activities(id uuid primary key default gen_random_uuid(),status text,next_attempt_at timestamptz,note text,event_type text,raw_payload jsonb,received_at timestamptz default now(),processed_at timestamptz);
+    create table outgoing_marketplace_activities(like marketplace_activities including defaults);
+    create table marketplace_activity_history(activity_id uuid,stage text,details jsonb,created_at timestamptz default now());
+    grant select,insert,update on marketplace_activities,outgoing_marketplace_activities to producer;
+    grant select on marketplace_activities,outgoing_marketplace_activities,marketplace_activity_history to service_role;`);
+  await db.exec(readFileSync('supabase/migrations/20261218030142_marketplace_worker_queue_notifications.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261228163124_marketplace_worker_retry_deadlines.sql','utf8'));
+  const incoming='marketplace_worker_incoming',outgoing='marketplace_worker_outgoing';
+  for(const channel of [incoming,outgoing])await db.listen(channel,payload=>signals.push([channel,payload]));
+  const exec=async(sql,expected)=>{signals.length=0;await db.exec(sql);assert.deepEqual(signals,expected.map(c=>[c,'']));};
+  await db.exec('set role producer');
+  await exec("insert into marketplace_activities(status,next_attempt_at,event_type,raw_payload) values('retry',now()+interval '5 minutes','financial_refresh','{\"accounts\":[\"ML-ED\"]}')",[incoming]);
+  await exec("insert into outgoing_marketplace_activities(status,next_attempt_at) values('queued',now()+interval '3 minutes')",[outgoing]);
+  await exec("update marketplace_activities set note='a';update marketplace_activities set status='retry';update marketplace_activities set next_attempt_at=next_attempt_at;",[]);
+  await exec("update marketplace_activities set next_attempt_at=now()+interval '1 minute'",[incoming]);
+  await exec("begin;update outgoing_marketplace_activities set next_attempt_at=now();rollback;",[]);
+  await assert.rejects(db.query("select marketplace_queue_next_delay_ms('incoming')"));
+  await db.exec('reset role;set role service_role');
+  const delay=async queue=>(await db.query('select marketplace_queue_next_delay_ms($1) as ms',[queue])).rows[0].ms;
+  assert.ok(Number(await delay('incoming'))>50_000&&Number(await delay('incoming'))<=60_000);
+  assert.ok(Number(await delay('outgoing'))>170_000&&Number(await delay('outgoing'))<=180_000);
+  await assert.rejects(delay('unknown'));
+  const status=(await db.query('select finance_refresh_status(null) as s')).rows[0].s;
+  assert.equal(status.status,'retry');assert.ok(Date.parse(status.nextAttemptAt)>Date.parse(status.checkedAt));assert.deepEqual(status.accounts,['ML-ED']);
+  await db.exec('reset role;set role producer');
+  await exec("update marketplace_activities set next_attempt_at=now()-interval '1 second'",[incoming]);
+  await exec("update outgoing_marketplace_activities set status='completed'",[]);
+  await db.exec('reset role;set role service_role');
+  assert.equal(Number(await delay('incoming')),0);assert.equal(await delay('outgoing'),null);
+  await db.exec('reset role');
+  const grants=(await db.query("select has_function_privilege('anon','marketplace_queue_next_delay_ms(text)','execute') anon,has_function_privilege('authenticated','finance_refresh_status(uuid)','execute') auth,has_function_privilege('service_role','marketplace_queue_next_delay_ms(text)','execute') svc")).rows[0];
+  assert.deepEqual(grants,{anon:false,auth:false,svc:true});
+ }finally{await db.close();}
+});

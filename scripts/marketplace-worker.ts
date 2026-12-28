@@ -1,4 +1,5 @@
 import { loadEnvConfig } from "@next/env";
+import { supabaseAdmin } from "../lib/supabase-admin";
 import { processMarketplaceQueue } from "../lib/marketplace-queue-worker";
 import { reconcileEligibleMarketplaceMessages } from "../lib/marketplace-conversations";
 import { processOutgoingActivities } from "../lib/outgoing-activities";
@@ -165,6 +166,8 @@ async function runNotificationWorker() {
   const queues = ["incoming", "outgoing"] as const;
   const pending = new Set<WorkerQueue>();
   const retryAt = { incoming: 0, outgoing: 0 };
+  // A notification for new work must never wait for a future deadline.
+  const deadlineAt = { incoming: Infinity, outgoing: Infinity };
   const failures = { incoming: 0, outgoing: 0 };
   function signal(queue: WorkerQueue) {
     pending.add(queue);
@@ -205,9 +208,21 @@ async function runNotificationWorker() {
       // Clear the signal before awaiting the RPC so signals during the capture survive.
       // Run one batch per queue before checking the scheduled jobs again.
       for (const queue of queues) {
+        if (deadlineAt[queue] <= Date.now()) {
+          deadlineAt[queue] = Infinity;
+          pending.add(queue);
+        }
         if (!running || retryAt[queue] > Date.now() || !pending.delete(queue)) continue;
         try {
           if (await processSignaledQueue(queue) > 0) pending.add(queue);
+          else {
+            const {data,error} = await supabaseAdmin().rpc("marketplace_queue_next_delay_ms", {p_queue:queue});
+            if(error)throw new Error("Falha ao consultar próximo agendamento: "+error.message);
+            const delay = data === null ? Infinity : Number(data);
+            if(data !== null && (!Number.isFinite(delay)||delay<0))throw new Error("Agendamento inválido");
+            // A due row may appear between claim and lookup; avoid a tight loop.
+            deadlineAt[queue] = Date.now() + Math.max(1000,delay);
+          }
           failures[queue] = 0;
           retryAt[queue] = 0;
         } catch (error) {
@@ -227,7 +242,7 @@ async function runNotificationWorker() {
           log("marketplace_scheduled_reconciliation_failed", { job: job.name, error: errorMessage(error) });
         }
       }
-      const nextAt = Math.min(...schedules.map((job) => job.nextAt), ...Array.from(pending, (queue) => retryAt[queue]));
+      const nextAt = Math.min(...schedules.map((job) => job.nextAt), ...Array.from(pending, (queue) => retryAt[queue]), ...queues.map(queue=>deadlineAt[queue]));
       const delayMs = nextAt - Date.now();
       if (delayMs > 0) await sleep(delayMs);
     }

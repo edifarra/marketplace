@@ -1,22 +1,16 @@
 {
   "schemaVersion": 1,
-  "base": "0f1ae4c85d6a1b27d249895aeed0dbc24748f755",
+  "base": "9d80a9b945717df5202083518c269e3b4230848f",
   "files": [
     ".smart-deploy-plan.json",
-    "app/financeiro/actions.ts",
-    "app/financeiro/page.tsx",
-    "app/financeiro/screen.module.css",
     "app/financeiro/screen.tsx",
-    "docs/gmud-financeiro-v2.md",
+    "docs/marketplace-worker-queue-notifications.md",
     "lib/finance-screen.ts",
-    "lib/financial-refresh-planner.ts",
-    "lib/financial-refresh-queue.ts",
-    "scripts/refresh-shopee-finance.mjs",
-    "supabase/migrations/20261228154540_finance_on_demand_v2.sql",
-    "tests/finance-expenses-sql.test.mjs",
+    "scripts/marketplace-worker.ts",
+    "supabase/migrations/20261228163124_marketplace_worker_retry_deadlines.sql",
     "tests/finance-screen.test.ts",
-    "tests/financial-refresh-planner.test.ts",
-    "tests/financial-refresh-queue.test.ts"
+    "tests/marketplace-worker-notify.test.ts",
+    "tests/marketplace-worker-queue-notifications-sql.test.mjs"
   ],
   "dependenciesChanged": false
 }

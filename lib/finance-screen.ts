@@ -22,7 +22,7 @@ export function monthWindow(month:string,now=new Date()){
 export const currency=(cents:number)=> (cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 export const moneyCents=(value:number|null)=>value==null?null:Math.round(Number(value)*100);
 export type RefreshWork={account:string;source:string;status:string|null;failureKind:string|null;warning:string|null};
-export type RefreshStatus={id:string;status:string;result:string|null;accounts:string[];processedAt:string|null;work:RefreshWork[]};
+export type RefreshStatus={id:string;status:string;result:string|null;accounts:string[];processedAt:string|null;nextAttemptAt?:string|null;checkedAt?:string;work:RefreshWork[]};
 export const refreshActive=(s:RefreshStatus|null)=>!!s&&(['queued','retry','processing'].includes(s.status)||s.status==='processed'&&!s.result&&s.work.some(w=>w.status!=='complete'));
 export const refreshSucceeded=(s:RefreshStatus|null)=>!!s&&s.status==='processed'&&s.work.length>0&&s.work.every(w=>w.status==='complete');
 export function accountRefreshStatus(s:RefreshStatus|null,account:string){
@@ -31,6 +31,7 @@ export function accountRefreshStatus(s:RefreshStatus|null,account:string){
  const work=s.work.filter(w=>w.account===name);
  if(work.length&&work.every(w=>w.status==='complete'))return work.some(w=>w.warning)?'Atualizado com ressalvas':'Atualizado';
  if(work.some(w=>w.failureKind==='definitive')||s.status==='error')return 'Falha';
+ if(s.status==='retry')return work.some(w=>w.status==='waiting'&&w.failureKind==='waiting')?'Aguardando relatório':'Aguardando retentativa';
  return refreshActive(s)?'Em processamento':'Incompleto';
 }
 export function statementWindow(month:string,offset=0,now=new Date()){

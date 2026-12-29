@@ -11,7 +11,6 @@ import { processShopeeOrderSynchronized } from "./shopee-orders";
 import { supabaseAdmin } from "./supabase-admin";
 import { activityDescription } from "./marketplace-activity-labels";
 import { clearMarketplaceModeration, mercadoLivreModerationClass, recordMarketplaceModeration, shopeeModerationClass } from "./marketplace-moderations";
-import { drainOutgoingActivities, enqueueOutgoingActivity } from "./outgoing-activities";
 import { processMercadoLivreConversationNotification, processShopeeConversationNotification, syncMarketplaceConversationsSafetyNet } from "./marketplace-conversations";
 import { caseReference, normalizeCase } from "./marketplace-case-domain";
 import { persistCaseObservation, processCaseAndOrders, processNewCaseEvent } from "./marketplace-cases";
@@ -136,6 +135,9 @@ async function processMercadoLivreItemActivity(activity: Record<string, any>, pa
   if (!itemId) throw new Error("ID do anuncio nao encontrado na notificacao.");
   const account = await getMercadoLivreAccountForNotification(payload.user_id);
   const item = await getMercadoLivreItem(itemId, account);
+  if (item.id !== itemId || String(item.seller_id) !== String(account.seller_id || account.account_id)) {
+    throw new Error("Identidade do anúncio ou vendedor divergente.");
+  }
   const moderation = shouldFetchMercadoLivreModeration(item)
     ? await getMercadoLivreLastModeration(itemId, account)
     : [];
@@ -145,36 +147,25 @@ async function processMercadoLivreItemActivity(activity: Record<string, any>, pa
     .find(wording => String(wording.type).toUpperCase() === "REMEDY")?.value;
   const rawData = { ...item, moderation, moderation_reason: reason || null, moderation_remedy: remedy || null };
   const db = supabaseAdmin();
-  await db.from("product_marketplaces").update({
-    titulo_marketplace: item.title || null,
-    valor_marketplace: Number(item.price || 0),
-    estoque_marketplace: Number(item.available_quantity || 0),
-    status_anuncio: String(item.status || ""),
-    raw_data: rawData,
-    updated_at: new Date().toISOString()
-  }).eq("marketplace_account_id", account.id).eq("marketplace_product_id", itemId).throwOnError();
-  await db.from("listings").update({
-    status: String(item.status) === "active" ? "active" : "paused",
-    stock: Number(item.available_quantity || 0),
-    price: Number(item.price || 0),
-    error_message: reason || null,
-    last_sync_at: new Date().toISOString()
-  }).eq("marketplace_account_id", account.id).eq("external_listing_id", itemId).throwOnError();
   const classification = mercadoLivreModerationClass(String(item.status || ""), item.sub_status);
+  if (classification !== "final") {
+    await db.from("product_marketplaces").update({
+      titulo_marketplace: item.title || null,
+      valor_marketplace: Number(item.price || 0),
+      estoque_marketplace: Number(item.available_quantity || 0),
+      status_anuncio: String(item.status || ""),
+      raw_data: rawData,
+      updated_at: new Date().toISOString()
+    }).eq("marketplace", "mercado_livre").eq("marketplace_account_id", account.id).eq("marketplace_product_id", itemId).throwOnError();
+    await db.from("listings").update({
+      status: String(item.status) === "active" ? "active" : "paused",
+      stock: Number(item.available_quantity || 0),
+      price: Number(item.price || 0),
+      error_message: reason || null,
+      last_sync_at: new Date().toISOString()
+    }).eq("marketplace", "mercado_livre").eq("marketplace_account_id", account.id).eq("external_listing_id", itemId).throwOnError();
+  }
   if (classification) {
-    const itemStatus = String(item.status || "").toLowerCase();
-    const itemSubStatuses = (Array.isArray(item.sub_status) ? item.sub_status : []).map((value: unknown) => String(value).toLowerCase());
-    const deletionWasValidated = itemStatus === "closed" || itemSubStatuses.includes("forbidden");
-    if (classification === "final" && deletionWasValidated) {
-      await deleteMarketplaceListingBeforeFinalization({
-        activityId: String(activity.id),
-        accountId: String(account.id),
-        itemId,
-        productName: String(item.title || itemId),
-        sku: String(item.seller_custom_field || item.attributes?.find((attribute: Record<string, any>) => attribute.id === "SELLER_SKU")?.value_name || ""),
-        reason: String(reason || "Anuncio finalizado pelo Mercado Livre.")
-      });
-    }
     await recordMarketplaceModeration({
       marketplace: "mercado_livre", accountId: account.id, storeName: String(account.nickname || account.name), listingId: itemId,
       sku: item.seller_custom_field || item.attributes?.find((attribute: Record<string, any>) => attribute.id === "SELLER_SKU")?.value_name,
@@ -188,7 +179,7 @@ async function processMercadoLivreItemActivity(activity: Record<string, any>, pa
   }
   await db.from("marketplace_activities").update({ raw_payload: { notification: payload, item, moderation } })
     .eq("id", activity.id).throwOnError();
-  const finalStatus = String(item.status) === "under_review" && (item.sub_status || []).includes("forbidden")
+  const finalStatus = classification === "final"
     ? "Finalizado pelo Mercado Livre"
     : String(item.status || "Status desconhecido");
   return completeQueuedActivity(String(activity.id), `${finalStatus}${reason ? `: ${reason}` : "."}`, {
@@ -203,53 +194,6 @@ export function shouldFetchMercadoLivreModeration(item: Record<string, any>) {
   if (subStatuses.some((value: unknown) => MERCADO_LIVRE_MODERATION_SUB_STATUSES.has(String(value).toLowerCase()))) return true;
   const tags = Array.isArray(item.tags) ? item.tags : [];
   return tags.some((value: unknown) => MERCADO_LIVRE_MODERATION_TAGS.has(String(value).toLowerCase()));
-}
-
-async function deleteMarketplaceListingBeforeFinalization(input: {
-  activityId: string;
-  accountId: string;
-  itemId: string;
-  productName: string;
-  sku: string;
-  reason: string;
-}) {
-  const db = supabaseAdmin();
-  const sourceType = "marketplace_finalization_deletion";
-  const existing = await db.from("outgoing_marketplace_activities")
-    .select("id,status,processing_error")
-    .eq("source_type", sourceType)
-    .eq("source_id", input.activityId)
-    .eq("marketplace_account_id", input.accountId)
-    .eq("listing_id", input.itemId)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle()
-    .throwOnError();
-
-  const outgoingActivityId = existing.data?.id
-    ? String(existing.data.id)
-    : await enqueueOutgoingActivity({
-        destination: "mercado_livre",
-        activityType: "listing_delete",
-        sku: input.sku || input.itemId,
-        productName: input.productName,
-        accountId: input.accountId,
-        listingId: input.itemId,
-        previousData: { status: "final", reason: input.reason },
-        requestedData: { status: "deleted" },
-        sourceType,
-        sourceId: input.activityId
-      });
-
-  if (existing.data?.status !== "completed") await drainOutgoingActivities();
-  const result = await db.from("outgoing_marketplace_activities")
-    .select("status,processing_error")
-    .eq("id", outgoingActivityId)
-    .single()
-    .throwOnError();
-  if (result.data.status !== "completed") {
-    throw new Error(result.data.processing_error || `A exclusao do anuncio ${input.itemId} nao foi confirmada pelo Mercado Livre.`);
-  }
 }
 
 async function processShopeeActivity(activity: Record<string, any>) {

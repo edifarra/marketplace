@@ -1,3 +1,4 @@
+import { mercadoLivreModerationClass } from "./marketplace-moderations";
 import { isOperationalMarketplaceAccount } from "./marketplace-account-policy";
 import { supabaseAdmin } from "./supabase-admin";
 import { mercadoLivreMessageResourcePath } from "./mercado-livre-post-sale";
@@ -237,9 +238,11 @@ export async function listMercadoLivreInventory(account: MarketplaceAccountConfi
   const details = await getItemDetails(itemIds, accessToken);
   const items: MercadoLivreInventoryItem[] = [];
 
+  const expectedIds = new Set(itemIds);
   for (const item of details) {
+    if (String(item.seller_id) !== String(sellerId) || !expectedIds.has(String(item.id))) throw new Error("Identidade do anúncio ou vendedor divergente.");
     const sku = extractSku(item);
-    if (!sku) {
+    if (!sku && mercadoLivreModerationClass(String(item.status), item.sub_status) !== "final") {
       continue;
     }
 
@@ -248,7 +251,7 @@ export async function listMercadoLivreInventory(account: MarketplaceAccountConfi
       accountName: account.name,
       marketplace: "mercado_livre",
       listingId: String(item.id || ""),
-      sku,
+      sku: sku || "",
       title: String(item.title || ""),
       price: Number(item.price || 0),
       stock: isMercadoLivreInactive(String(item.status || "")) ? 0 : Number(item.available_quantity || 0),
@@ -387,6 +390,20 @@ async function listSellerItemIds(sellerId: string, accessToken: string) {
   return ids;
 }
 
+export async function getMlBatch(ids: string[], params: URLSearchParams, accessToken: string) {
+  try {
+    return await mlGet(`/items?${params}`, accessToken);
+  } catch (error) {
+    if ((error as { status?: number }).status !== 410) throw error;
+    const result = [];
+    for (const id of ids) {
+      const body = await mlGet(`/items/${encodeURIComponent(id)}`, accessToken);
+      result.push({ code: 200, body });
+    }
+    return result;
+  }
+}
+
 async function getItemDetails(itemIds: string[], accessToken: string) {
   const details: Array<Record<string, unknown>> = [];
 
@@ -394,9 +411,9 @@ async function getItemDetails(itemIds: string[], accessToken: string) {
     const batch = itemIds.slice(index, index + 20);
     const params = new URLSearchParams({
       ids: batch.join(","),
-      attributes: "id,title,category_id,price,available_quantity,status,seller_custom_field,attributes,variations,pictures"
+      attributes: "id,title,category_id,price,available_quantity,status,sub_status,seller_id,seller_custom_field,attributes,variations,pictures"
     });
-    const json = await mlGet(`/items?${params.toString()}`, accessToken);
+    const json = await getMlBatch(batch, params, accessToken);
     for (const entry of json as Array<{ code?: number; body?: Record<string, unknown> }>) {
       if (entry.code && entry.code >= 400) {
         continue;

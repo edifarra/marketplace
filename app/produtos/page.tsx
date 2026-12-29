@@ -253,7 +253,9 @@ async function getProducts(requestedPage: number, filters: ProductFilters) {
   for (const link of marketplaceLinks.data ?? []) {
     const productId = String(link.product_id);
     const current = listingsByProduct.get(productId) || [];
-    if (!current.some((item) => item.marketplace === link.marketplace && item.external_listing_id === link.marketplace_product_id)) {
+    const existing = current.find(item => item.marketplace === link.marketplace && item.marketplace_account_id === link.marketplace_account_id && item.external_listing_id === link.marketplace_product_id);
+    if (existing && link.status_anuncio === "under_review") existing.status = link.status_anuncio;
+    if (!existing) {
       current.push({ id: String(link.id), marketplace: String(link.marketplace), marketplace_account_id: String(link.marketplace_account_id), external_listing_id: String(link.marketplace_product_id), status: String(link.status_anuncio || "") });
     }
     listingsByProduct.set(productId, current);
@@ -418,7 +420,7 @@ function MarketplaceLogos({ product }: { product: ProductRow }) {
           width={25}
           height={25}
           alt={listing.marketplace === "shopee" ? "Shopee" : "Mercado Livre"}
-          title={`${listing.marketplace}: ${listing.external_listing_id}`}
+          title={`${listing.status === "under_review" ? "Em revisão pelo Mercado Livre" : listing.marketplace}: ${listing.external_listing_id}`}
           key={listing.id}
         />
       ))}

@@ -1,3 +1,4 @@
+import { mercadoLivreModerationClass, recordMarketplaceModeration } from "./marketplace-moderations";
 import { isOperationalMarketplaceAccount } from "./marketplace-account-policy";
 import {
   getOperationalMercadoLivreAccounts,
@@ -368,6 +369,17 @@ export async function upsertMarketplaceItem(item: {
       .maybeSingle().throwOnError()
   ]);
 
+  if (item.marketplace === "mercado_livre") {
+    if (finalModeration.data?.id) return;
+    if (isFinalMarketplaceStatus(item.marketplace, item.status, item.rawData)) {
+      await recordMarketplaceModeration({
+        marketplace: item.marketplace, accountId: item.accountId, listingId: item.listingId,
+        storeName: account.data?.name || item.accountId, sku, productName: item.title,
+        status: item.status, classification: "final", rawData: item.rawData
+      });
+      return;
+    }
+  }
   // Inventory scans return closed/removed items as well. Those rows must never
   // recreate a product link that an item-status webhook has just removed.
   if (finalModeration.data?.id || isFinalMarketplaceStatus(item.marketplace, item.status, item.rawData)) {
@@ -445,11 +457,7 @@ export function isFinalMarketplaceStatus(
   rawData: Record<string, unknown> = {}
 ) {
   if (marketplace === "mercado_livre") {
-    const normalized = String(status || "").toLowerCase();
-    const subStatus = Array.isArray(rawData.sub_status)
-      ? rawData.sub_status.map((value) => String(value).toLowerCase())
-      : [];
-    return ["closed", "inactive"].includes(normalized) || subStatus.includes("forbidden");
+    return mercadoLivreModerationClass(status, rawData.sub_status) === "final";
   }
   return ["SHOPEE_DELETE", "SELLER_DELETE", "DELETED", "BANNED"]
     .includes(String(status || "").toUpperCase());

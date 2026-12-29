@@ -1,9 +1,10 @@
+import { mercadoLivreModerationClass, recordMarketplaceModeration } from "./marketplace-moderations";
 import {
   extractSku,
   getMercadoLivreAccountById,
   getValidMercadoLivreAccessToken,
   isMercadoLivreInactive,
-  mlGet
+  getMlBatch, mlGet
 } from "./mercado-livre";
 import { getShopeeInventoryDetails, listShopeeInventoryIdsPage } from "./shopee";
 import { upsertMarketplaceItem } from "./migration-stock";
@@ -143,7 +144,7 @@ async function stepMercadoLivreSync(accountId: string, progress: StockSyncProgre
       percent: nextScrollId ? 10 : itemIds.length > 0 ? 20 : 100,
       phase: nextScrollId ? "listing" : "details",
       status: "running",
-      message: nextScrollId ? "Listando anuncios." : itemIds.length > 0 ? "Anuncios listados." : "Nenhum anuncio encontrado; conferindo exclusoes."
+      message: nextScrollId ? "Listando anuncios." : itemIds.length > 0 ? "Anuncios listados." : "Nenhum anuncio encontrado."
     };
 
     await saveProgress(nextProgress);
@@ -157,9 +158,9 @@ async function stepMercadoLivreSync(accountId: string, progress: StockSyncProgre
 
   const params = new URLSearchParams({
     ids: batch.join(","),
-    attributes: "id,title,price,available_quantity,status,seller_custom_field,attributes,variations"
+    attributes: "id,title,price,available_quantity,status,sub_status,seller_id,seller_custom_field,attributes,variations"
   });
-  const details = await mlGet(`/items?${params.toString()}`, accessToken) as Array<{ code?: number; body?: Record<string, unknown> }>;
+  const details = await getMlBatch(batch, params, accessToken) as Array<{ code?: number; body?: Record<string, unknown> }>;
   let syncedProducts = progress.syncedProducts;
   let updatedListings = progress.updatedListings;
   let includedListings = progress.includedListings;
@@ -176,6 +177,17 @@ async function stepMercadoLivreSync(accountId: string, progress: StockSyncProgre
     }
 
     const parentListingId = String(item.id || "");
+    if (!batch.includes(parentListingId) || String(item.seller_id) !== String(sellerId)) {
+      throw new Error("Identidade do anúncio ou vendedor divergente.");
+    }
+    if (mercadoLivreModerationClass(String(item.status), item.sub_status) === "final") {
+      await recordMarketplaceModeration({
+        marketplace: "mercado_livre", accountId, storeName: account.name, listingId: parentListingId,
+        status: String(item.status), classification: "final", rawData: item,
+        sku: extractSku(item), productName: String(item.title || parentListingId)
+      });
+      continue;
+    }
     for (const variation of Array.isArray(item.variations) ? item.variations as Array<Record<string, any>> : []) {
       const variationSku = String(
         variation.seller_custom_field
@@ -342,7 +354,8 @@ async function syncShopeeAccount(accountId: string, progress: StockSyncProgress)
 
 async function finishProgress(progress: StockSyncProgress) {
   let deletedListings = progress.deletedListings;
-  if (progress.runId) {
+  // An omitted ML search result is not evidence of permanent removal.
+  if (progress.runId && progress.marketplace !== "mercado_livre") {
     deletedListings += await deleteListingsNotSeenInRun(progress.accountId, progress.runId, progress.itemIds);
   }
   const finished: StockSyncProgress = {

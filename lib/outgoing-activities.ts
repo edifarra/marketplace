@@ -103,6 +103,21 @@ export async function processOutgoingActivities(limit = 10) {
       continue;
     }
     try {
+      if (activity.destination === "mercado_livre" && ["stock_update", "listing_update"].includes(activity.activity_type)) {
+        const link = await db.from("product_marketplaces").select("ml_finalized_at")
+          .eq("marketplace", activity.destination).eq("marketplace_account_id", activity.marketplace_account_id)
+          .eq("marketplace_product_id", activity.listing_id).maybeSingle().throwOnError();
+        if (link.data?.ml_finalized_at) {
+          const confirmed = { ...activity.confirmed_data, skipped: true, reason: "listing_finalized" };
+          const now = new Date().toISOString();
+          await db.from("outgoing_marketplace_activities").update({
+            status: "completed", confirmed_data: confirmed, processing_started_at: null, processed_at: now, updated_at: now
+          }).eq("id", activity.id).throwOnError();
+          await history(String(activity.id), Number(activity.attempt_count), "listing_check", "completed", confirmed);
+          results.push({ id: activity.id, ok: true, skipped: true });
+          continue;
+        }
+      }
       if (activity.activity_type === "stock_update" && activity.product_id && activity.stock_version !== null) {
         const current = await db.from("estoque").select("stock_version").eq("product_id", activity.product_id).maybeSingle().throwOnError();
         if (Number(current.data?.stock_version || 0) > Number(activity.stock_version)) {

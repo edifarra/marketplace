@@ -350,7 +350,7 @@ async function attachMarketplaceLinks(product: Record<string, unknown> | null, p
   const original = (product.listings || []) as ProductDetail["listings"];
   const byExternalId = new Map<string, ProductDetail["listings"][number]>();
   for (const listing of original) {
-    const key = `${listing.marketplace}:${listing.external_listing_id || listing.id}`;
+    const key = `${listing.marketplace}:${listing.marketplace_account_id}:${listing.external_listing_id || listing.id}`;
     const saved = byExternalId.get(key);
     if (!saved || (!saved.marketplace_account_id && listing.marketplace_account_id)) {
       byExternalId.set(key, listing);
@@ -364,7 +364,7 @@ async function attachMarketplaceLinks(product: Record<string, unknown> | null, p
   }
   for (const link of data || []) {
     const variationIds = variationByListing.get(`${link.marketplace_account_id}:${link.marketplace_product_id}`) || [];
-    const existing = current.find((item) => item.marketplace === link.marketplace && item.external_listing_id === link.marketplace_product_id);
+    const existing = current.find((item) => item.marketplace === link.marketplace && item.marketplace_account_id === link.marketplace_account_id && item.external_listing_id === link.marketplace_product_id);
     if (existing) {
       existing.status = String(link.status_anuncio || existing.status || "");
       existing.stock = Number(link.estoque_marketplace || 0);
@@ -543,7 +543,7 @@ function formatProductStatus(status: string) {
     sent: "Enviado",
     active: "Ativo",
     paused: "Pausado",
-    under_review: "Finalizado pelo Mercado Livre",
+    under_review: "Em revisão pelo Mercado Livre",
     error: "Erro"
   };
 

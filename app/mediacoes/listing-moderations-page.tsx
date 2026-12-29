@@ -56,7 +56,7 @@ export async function ListingModerationsPage({ classification, searchParams }: {
     <section className="card"><div className="muted">Registro {count ? from + 1 : 0}-{Math.min(from + PAGE_SIZE, count)} de {count.toLocaleString("pt-BR")}</div>
       <div className="table-wrap"><table><thead><tr><th>Loja</th><th>Marketplace</th><th>SKU</th><th>Produto</th><th>Código do anúncio</th><th>Status</th><th>{isFinal ? "Motivo final (razão)" : "Motivo"}</th>{!isFinal && <th>Sugestão</th>}<th>Data/Hora</th></tr></thead><tbody>
         {rows.map(row => <tr key={row.id}><td>{row.store_name}</td><td>{marketplaceLabel(row.marketplace)}</td><td>{row.sku || "-"}</td><td>{row.product_name}</td>
-          <td>{row.listing_id}</td><td>{statusLabel(row.marketplace, row.status)}</td><td>{row.reason || "-"}</td>{!isFinal && <td>{cleanSuggestion(row.remedy) || "-"}</td>}
+          <td>{row.listing_id}</td><td>{isFinal && row.marketplace === "mercado_livre" && row.status === "under_review" ? "Finalizado pelo Mercado Livre" : statusLabel(row.marketplace, row.status)}</td><td>{row.reason || "-"}</td>{!isFinal && <td>{cleanSuggestion(row.remedy) || "-"}</td>}
           <td>{new Date(row.event_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}</td></tr>)}
         {!rows.length && <tr><td colSpan={isFinal ? 8 : 9}>Nenhum anúncio encontrado.</td></tr>}
       </tbody></table></div>
@@ -70,7 +70,7 @@ function pageHref(path: string, page: number, filters: Record<string, string>) {
 }
 function marketplaceLabel(value: string) { return value === "shopee" ? "Shopee" : "Mercado Livre"; }
 function statusLabel(marketplace: string, status: string) {
-  const labels: Record<string, string> = { closed: "Fechado", inactive: "Inativo", under_review: "Em revisão", SHOPEE_DELETE: "Removido pela Shopee", SELLER_DELETE: "Excluído pelo vendedor", DELETED: "Excluído", BANNED: "Banido", REVIEWING: "Em revisão" };
+  const labels: Record<string, string> = { closed: "Fechado", inactive: "Inativo", under_review: "Em revisão pelo Mercado Livre", SHOPEE_DELETE: "Removido pela Shopee", SELLER_DELETE: "Excluído pelo vendedor", DELETED: "Excluído", BANNED: "Banido", REVIEWING: "Em revisão" };
   return labels[status] || labels[String(status).toUpperCase()] || status;
 }
 function cleanSuggestion(value: string | null) { return String(value || "").replace(/\{\{text:[\s\S]*?\}\}/g, "Saiba mais na Central do Vendedor").trim(); }

@@ -21,11 +21,13 @@ export type MarketplaceModerationInput = {
 export async function recordMarketplaceModeration(input: MarketplaceModerationInput) {
   const db = supabaseAdmin();
   const existing = await db.from("product_marketplaces")
-    .select("sku,titulo_marketplace,product_id,raw_data")
+    .select("sku,titulo_marketplace,product_id,raw_data,ml_finalized_at")
+    .eq("marketplace", input.marketplace)
     .eq("marketplace_account_id", input.accountId)
     .eq("marketplace_product_id", input.listingId)
     .maybeSingle().throwOnError();
   const link = existing.data as Record<string, any> | null;
+  if (link?.ml_finalized_at) return;
   const sku = String(input.sku || link?.sku || "");
   const productName = String(input.productName || link?.titulo_marketplace || input.listingId);
   const rawData = { ...(link?.raw_data || {}), ...(input.rawData || {}), moderation_reason: input.reason || null, moderation_remedy: input.remedy || null };
@@ -47,6 +49,8 @@ export async function recordMarketplaceModeration(input: MarketplaceModerationIn
     updated_at: new Date().toISOString()
   }, { onConflict: "marketplace,marketplace_account_id,listing_id" }).throwOnError();
 
+  // The ML finalization trigger handles all related rows atomically.
+  if (input.marketplace === "mercado_livre" && input.classification === "final") return;
   if (link) {
     await db.from("product_marketplaces").update(input.classification === "final" ? {
       product_id: null,
@@ -73,14 +77,16 @@ export async function recordMarketplaceModeration(input: MarketplaceModerationIn
 }
 
 export async function clearMarketplaceModeration(marketplace: string, accountId: string, listingId: string) {
-  await supabaseAdmin().from("marketplace_listing_moderations").delete()
+  const removal = supabaseAdmin().from("marketplace_listing_moderations").delete();
+  if (marketplace === "mercado_livre") removal.eq("classification", "review");
+  await removal
     .eq("marketplace", marketplace).eq("marketplace_account_id", accountId).eq("listing_id", listingId).throwOnError();
 }
 
 export function mercadoLivreModerationClass(status: string, subStatus: unknown): ModerationClassification | null {
   const normalized = String(status || "").toLowerCase();
   const subs = (Array.isArray(subStatus) ? subStatus : []).map(value => String(value).toLowerCase());
-  if (["closed", "inactive"].includes(normalized) || subs.includes("forbidden")) return "final";
+  if (["closed", "inactive"].includes(normalized) || (normalized === "under_review" && subs.includes("forbidden"))) return "final";
   if (normalized === "under_review") return "review";
   return null;
 }

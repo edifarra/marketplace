@@ -24,7 +24,7 @@ test("all Shopee return reasons are translated only for display without changing
     assert.equal(caseReason({ marketplace: "shopee", reason_code: code }), code);
   }
   assert.equal(caseReason({ marketplace: "shopee" }), "");
-  assert.equal(caseReason({ marketplace: "mercado_livre", reason_name: "repentant_buyer", reason_code: "CHANGE_MIND" }), "O comprador se arrependeu");
+  assert.equal(caseReason({ marketplace: "mercado_livre", reason_name: "repentant_buyer", reason_code: "PDD9939" }), "A minha compra chegou em boas condições, mas eu não a quero mais");
 });
 
 test("return fields share labels and only use persisted tracking in both marketplaces", () => {

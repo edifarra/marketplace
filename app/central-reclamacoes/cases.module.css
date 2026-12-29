@@ -84,3 +84,8 @@
 .caseRow>span { pointer-events:none; }
 .caseRow>span:not(.chevron) { position:relative; }
 .caseRow .productLinks { pointer-events:auto; justify-content:flex-start; }
+
+.reason { font-size:16px; font-weight:700; line-height:1.35; }
+.caseBlock [data-reputation], .claimHeading { font-size:15px; font-weight:700; }
+.claimAttachment { display:grid; gap:4px; margin-top:8px; justify-items:start; }
+.claimAttachment img { max-width:100%; width:240px; height:180px; object-fit:contain; border-radius:8px; background:#f2f4f7; }

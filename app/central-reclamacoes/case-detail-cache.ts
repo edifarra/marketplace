@@ -1,7 +1,7 @@
 import { CaseReadCache, CASE_CACHE_MS } from "@/lib/case-read-cache";
 type Row = Record<string, any>;
 const cache = new CaseReadCache<Row>();
-const prefix = "central-case-v1:";
+const prefix = "central-case-v2:";
 const generations = new Map<string, number>();
 export const detailCacheKey = (scope: string, revision: string, row: Row) => JSON.stringify([scope, row.marketplace, row.marketplace_account_id, row.id, row.updated_at ? `${row.updated_at}:${row.read_control?.case_revision || 0}` : revision]);
 const valid = (data: Row, id: string) => data?.row?.id === id && Array.isArray(data.messages) && Array.isArray(data.timeline) && Array.isArray(data.evidence) && Array.isArray(data.items) && Array.isArray(data.deadlines);

@@ -17,17 +17,23 @@ test("Shopee never gets inferred or accidentally copied reputation", () => {
 });
 
 import { claimDescription } from '../app/central-reclamacoes/case-display';
-test('claim description uses the official enriched reason and keeps the buyer message separate',()=>{
-  assert.equal(claimDescription({reason_name:'repentant_buyer',reason:'A minha compra chegou em boas condições, mas eu não a quero mais'}),'O comprador disse que chegou em boas condições, mas não quer mais o produto.');
-  assert.equal(claimDescription({reason_name:'other',reason:'Outra descrição oficial'}),'Outra descrição oficial');
-  assert.equal(claimDescription({reason_name:'repentant_buyer',reason_code:'PDD9939'}),'');
+test('claim reason is the official parent and never duplicates the packaging detail',()=>{
+  const row = {marketplace:'mercado_livre',reason_code:'PDD9949',reason_name:'not_working_item',reason:'Chegou bem'};
+  assert.equal(caseReason(row),'O produto não funciona');
+  assert.equal(claimDescription(row),'');
+  assert.equal(claimDescription({...row,buyer_description:'Descrição oficial distinta'}),'Descrição oficial distinta');
+  assert.equal(claimDescription({...row,buyer_description:'Chegou bem'}),'');
+  assert.equal(caseReason({...row,reason_title:'Título atualizado'}),'Título atualizado');
+  assert.equal(caseReason({marketplace:'mercado_livre',reason_code:'NEW',reason:'Chegou bem'}),'NEW');
+  assert.equal(caseReason({...row,reason_code:'PDD9955'}),'Recebi menos produtos ou unidades do foi comprado');
+  assert.equal(caseReason({...row,reason_code:'PDD9946'}),'O produto está danificado');
 });
 
 import { caseHeaderRow, caseReason, sellerDeadline } from '../app/central-reclamacoes/case-display';
 test('a list opened before enrichment adopts the detail reason, reputation, deadline and action badge',()=>{
   const initial={marketplace:'mercado_livre',status:'opened',reason_code:'PDD9939',reputation_impact:'unknown',needs_action:null,group:'unknown',items:[],deadlines:[]};
   const row=caseHeaderRow(initial,{row:{reason_name:'repentant_buyer',reason:'Descrição oficial',reputation_impact:'not_affected',needs_action:true},items:[],deadlines:[{responsible:'seller',precision:'timestamp',value:'2026-10-09T02:37:00.000Z',purpose:'action:send_message_to_complainant'}]});
-  assert.equal(caseReason(row),'O comprador se arrependeu');
+  assert.equal(caseReason(row),'A minha compra chegou em boas condições, mas eu não a quero mais');
   assert.equal(reputationLabel(row),'Não afeta sua reputação');
   assert.equal(sellerDeadline(row,row.deadlines),'2026-10-09T02:37:00.000Z');
   assert.equal(row.groupLabel,'Precisa de ação');

@@ -35,6 +35,22 @@ export async function loadMercadoLivreClaimBundle(id: string, account: Marketpla
     detail.reason_id ? optional('reason',`/post-purchase/v1/claims/reasons/${encodeURIComponent(detail.reason_id)}`) : Promise.resolve({}),
     optional('reputation',`${root}/affects-reputation`),optional('messages',`${root}/messages`,[]),optional('actions',`${root}/actions-history`,[]),optional('statuses',`${root}/status-history`,[]),optional('resolutions',`${root}/expected-resolutions`,[])
   ]);
+  // A leaf can describe the packaging rather than the actual reason.
+  // Follow the official parent tree, with a bound and identity checks.
+  let reasonTitle: string | null = null;
+  let node = String(reason.id) === String(detail.reason_id) ? reason : {};
+  const seen = new Set<string>();
+  for (let depth = 0; depth < 8 && node && typeof node === "object"; depth++) {
+    if (!node.parent_id) {
+      if (typeof node.detail === "string" && node.detail.trim()) reasonTitle = node.detail;
+      break;
+    }
+    const parentId = String(node.parent_id);
+    if (!/^[A-Z]+[0-9]+$/.test(parentId) || seen.has(parentId)) break;
+    seen.add(parentId);
+    node = await optional("reason_parent_" + depth, `/post-purchase/v1/claims/reasons/${encodeURIComponent(parentId)}`);
+    if (String(node.id) !== parentId) break;
+  }
   const sellerId=String(account.seller_id || account.account_id || "");
   const buyerId=claimBuyerId(detail);
   let buyer: Record<string,any> | null=null;
@@ -81,7 +97,7 @@ export async function loadMercadoLivreClaimBundle(id: string, account: Marketpla
     else resources.return_cost={...resources.return_cost,state:'unavailable',code:'cost_unavailable_or_invalid'};
   }
   // Deliberately no available-offers request here: that resource belongs to the explicit click only.
-  return {...detail,__case_enrichment:{reason,reputation,messages,actions,statuses,resolutions,buyer,return:ret,relation,return_cost,resources,
+  return {...detail,__case_enrichment:{reason,reasonTitle,reputation,messages,actions,statuses,resolutions,buyer,return:ret,relation,return_cost,resources,
     state:Object.values(resources).some((r:any)=>r.state!=='obtained')?'partial':'complete'}};
 }
 

@@ -82,7 +82,7 @@ test("timeline uses official chronology, stable ties, deduplication and sale ope
 });
 test("official timezone, not_applies and human reason rendering",()=>{
   assert.equal(caseDate("2026-10-08T22:37:00.000-04:00"),"08/10/2026, 23:37:00");assert.equal(reputationLabel({marketplace:"mercado_livre",reputation_impact:"not_applies"}),"Não se aplica à reputação");
-  assert.equal(caseReason({reason_name:"repentant_buyer",reason_code:"PDD9939"}),"O comprador se arrependeu");
+  assert.equal(caseReason({reason_name:"repentant_buyer",reason_code:"PDD9939"}),"A minha compra chegou em boas condições, mas eu não a quero mais");
   assert.equal(sellerDeadline({status:"closed"},[{responsible:"seller",precision:"timestamp",value:"2026-10-08",purpose:"action:refund"}]),null);
 });
 test("read-only enrichment never queries offers or Returns based on mere expected_resolution; fiscal differs from logistics",async()=>{
@@ -92,12 +92,12 @@ test("read-only enrichment never queries offers or Returns based on mere expecte
     if(path.includes("billing-info"))return {buyer:{cust_id:"buyer",billing_info:{name:"Empresa Fiscal",identification:{type:"CNPJ",number:"123"},address:{street_name:"Rua Fiscal"}}},seller:{cust_id:"seller"}};
     if(path.endsWith("/expected-resolutions"))return [{expected_resolution:"return_product",status:"pending"}];
     if(path.endsWith("/affects-reputation"))return {affects_reputation:"not_applies"};
-    if(path.includes("/reasons/"))return {name:"repentant_buyer",detail:"Descrição oficial"};return [];};
+    if(path.includes("/reasons/"))return {id:"PDD",name:"repentant_buyer",detail:"Descrição oficial"};return [];};
   const enriched=await loadMercadoLivreClaimBundle("123",{seller_id:"seller"} as any,get);
   assert.ok(!calls.some(p=>p.includes("available-offers") || p.endsWith("/returns")));
   assert.equal(enriched.__case_enrichment.buyer?.legal_name,"Empresa Fiscal");assert.equal(enriched.__case_enrichment.return,null);
   const observation=normalizeCase({id:"e",marketplace:"mercado_livre",received_at:"2026-10-07T12:00:00Z",raw_payload:{topic:"post_purchase",claim_id:"123"}},"a",enriched)!;
-  assert.equal(observation.snapshot.reverse_logistics.contact_name,null);assert.equal(observation.snapshot.reputation_impact,"not_applies");assert.equal(observation.snapshot.reason,"Descrição oficial");
+  assert.equal(observation.snapshot.reverse_logistics.contact_name,null);assert.equal(observation.snapshot.reputation_impact,"not_applies");assert.equal(observation.snapshot.reason,"Descrição oficial");assert.equal(observation.snapshot.reason_title,"Descrição oficial");
 });
 test("offer reads occur only in explicit preparation/validation; listing/detail/reconciliation have no offer request",()=>{
   const ui=readFileSync(new URL("../app/central-reclamacoes/claim-controls.tsx",import.meta.url),"utf8");
@@ -108,4 +108,19 @@ test("offer reads occur only in explicit preparation/validation; listing/detail/
 test("worker compares JSONB products semantically, retaining financial validation",async()=>{
   const f=fixture("allow_return");f.op.requested_data.context.products=[{amount:100,title:"Produto",quantity:1}];
   await executeClaimOperation(f.deps);assert.equal(f.posts(),1);assert.equal(f.op.remote_execution_state,"confirmed");
+});
+
+test("claim enrichment follows the reason parent instead of the incomplete leaf literal", async () => {
+  const detail={...bundle(),reason_id:"PDD9949"};
+  const get=async(path:string):Promise<any>=>{
+    if(path.endsWith("/claims/123"))return detail;
+    if(path.endsWith("/reasons/PDD9949"))return {id:"PDD9949",name:"not_working_item",detail:"Chegou bem",parent_id:"PDD9948"};
+    if(path.endsWith("/reasons/PDD9948"))return {id:"PDD9948",detail:"O produto não funciona",parent_id:null};
+    return [];
+  };
+  const enriched=await loadMercadoLivreClaimBundle("123",{seller_id:"seller"} as any,get);
+  assert.equal(enriched.__case_enrichment.reasonTitle,"O produto não funciona");
+  const observation=normalizeCase({id:"e",marketplace:"mercado_livre",raw_payload:{topic:"post_purchase",claim_id:"123"}},"a",enriched)!;
+  assert.equal(observation.snapshot.reason_title,"O produto não funciona");
+  assert.equal(observation.snapshot.reason,"Chegou bem");
 });

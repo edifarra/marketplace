@@ -1,10 +1,11 @@
-import { mercadoLivreAttachments } from "./marketplace-special-messages";
+import { mercadoLivreAttachments, mercadoLivreClaimAttachments } from "./marketplace-special-messages";
 
 type AttachmentProxyDependencies = {
   authenticated: () => Promise<boolean>;
   loadMessage: (messageId: string) => Promise<Record<string, any> | null>;
   loadConversation: (conversationId: string) => Promise<Record<string, any> | null>;
   loadAccount: (accountId: string) => Promise<Record<string, any>>;
+  fetchClaimAttachment?: (claimId: string, filename: string, account: Record<string, any>) => Promise<Response>;
   fetchAttachment: (attachmentId: string, tag: string, account: Record<string, any>) => Promise<Response>;
 };
 
@@ -17,24 +18,33 @@ export async function serveMercadoLivreAttachment(messageId: string, index: numb
   if (!conversation || conversation.marketplace !== "mercado_livre" || !conversation.marketplace_account_id) {
     return jsonError("Anexo não autorizado para esta conversa.", 403);
   }
-  const attachment = mercadoLivreAttachments(message.raw_data)[index];
+  const isClaim = conversation.conversation_type === "claim";
+  const claimId = isClaim ? /^claim:(\d+)$/.exec(String(conversation.external_conversation_id || ""))?.[1] : null;
+  if (isClaim && (!claimId || !dependencies.fetchClaimAttachment)) return jsonError("Anexo não autorizado para esta reclamação.", 403);
+  const attachment = (isClaim ? mercadoLivreClaimAttachments(message.raw_data) : mercadoLivreAttachments(message.raw_data))[index];
   if (!attachment) return jsonError("Anexo não encontrado na mensagem.", 404);
   const account = await dependencies.loadAccount(String(conversation.marketplace_account_id));
   if (!account || account.marketplace !== "mercado_livre" || String(account.id) !== String(conversation.marketplace_account_id)) {
     return jsonError("Conta da conversa não autorizada.", 403);
   }
-  const remote = await dependencies.fetchAttachment(attachment.id, attachment.tag, account);
+  const remote = isClaim
+    ? await dependencies.fetchClaimAttachment!(claimId!, attachment.id, account)
+    : await dependencies.fetchAttachment(attachment.id, attachment.tag, account);
   if (!remote.ok || !remote.body) {
     return jsonError(remote.status === 404 ? "Anexo indisponível no Mercado Livre." : "Não foi possível carregar o anexo.", remote.status === 404 ? 404 : 502);
   }
   const remoteContentType = remote.headers.get("content-type") || attachment.mimeType;
+  if (isClaim && !/^(image\/(jpeg|png|webp|gif)|application\/pdf)(?:;|$)/i.test(remoteContentType)) {
+    await remote.body.cancel();
+    return jsonError("Formato de anexo indisponível.", 502);
+  }
   if (attachment.isImage && !remoteContentType.toLowerCase().startsWith("image/")) {
     return jsonError("O Mercado Livre retornou um formato inválido para a imagem.", 502);
   }
   const headers = new Headers({
     "content-type": remoteContentType,
-    "cache-control": "private, max-age=3600",
-    "content-disposition": `${attachment.isImage ? "inline" : "attachment"}; filename="${safeFilename(attachment.name)}"`,
+    "cache-control": isClaim ? "private, no-store" : "private, max-age=3600",
+    "content-disposition": `${attachment.isImage ? "inline" : "attachment"}; filename="${safeFilename(isClaim ? attachment.id : attachment.name)}"`,
     "x-content-type-options": "nosniff"
   });
   const contentLength = remote.headers.get("content-length");

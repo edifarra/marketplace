@@ -155,3 +155,27 @@ test("performance: fallback de pack é por conversa e pedidos Shopee são consul
   assert.match(orderLoader, /\.in\("sku", (?:skus|missingSkus)\)/);
   assert.equal(orderLoader.match(/from\("venda"\)/g)?.length, 1);
 });
+
+test("claim attachment uses the saved claim identity and JPEG download, never post-sale", async () => {
+  const deps = {
+    authenticated: async () => true,
+    loadMessage: async () => ({ conversation_id: "conversation", raw_data: { attachments: [{filename:"photo.jpg",type:"image/jpeg"}] } }),
+    loadConversation: async () => ({ marketplace:"mercado_livre", marketplace_account_id:"account", conversation_type:"claim", external_conversation_id:"claim:5645068148" }),
+    loadAccount: async () => ({ id:"account", marketplace:"mercado_livre" }),
+    fetchAttachment: async () => { throw new Error("wrong endpoint"); },
+    fetchClaimAttachment: async (claimId:string, filename:string) => {
+      assert.equal(claimId,"5645068148"); assert.equal(filename,"photo.jpg");
+      return new Response("jpeg", {headers:{"content-type":"image/jpeg"}});
+    }
+  };
+  const response=await serveMercadoLivreAttachment("message",0,deps);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get("cache-control"),"private, no-store");
+  assert.match(response.headers.get("content-disposition") || "",/^inline/);
+  assert.equal(await response.text(),"jpeg");
+  assert.equal((await serveMercadoLivreAttachment("message",1,deps)).status,404);
+  assert.equal((await serveMercadoLivreAttachment("message",0,{...deps,authenticated:async()=>false})).status,401);
+  assert.equal((await serveMercadoLivreAttachment("message",0,{...deps,loadConversation:async()=>({...await deps.loadConversation(),external_conversation_id:"invalid"})})).status,403);
+  assert.equal((await serveMercadoLivreAttachment("message",0,{...deps,loadAccount:async()=>({id:"wrong",marketplace:"mercado_livre"})})).status,403);
+  assert.equal((await serveMercadoLivreAttachment("message",0,{...deps,fetchClaimAttachment:async()=>new Response("<svg/>",{headers:{"content-type":"image/svg+xml"}})})).status,502);
+});

@@ -81,7 +81,7 @@ export function normalizeCase(activity: Row, accountId: string, detail?: Row): C
     resolution: d.resolution ? { reason: text(d.resolution.reason), closed_by: text(d.resolution.closed_by),
       date_created: officialDate(d.resolution.date_created) } : null,
     reason_code: text(d.reason_id || d.reason_code || d.reason), reason: text(extra.reason?.detail || d.reason_text),
-    reason_name: text(extra.reason?.name), claim_created_at: officialDate(d.date_created), buyer_data: extra.buyer || null,
+    reason_name: text(extra.reason?.name), ...(!shopee ? { reason_title: text(extra.reasonTitle) } : {}), claim_created_at: officialDate(d.date_created), buyer_data: extra.buyer || null,
     current_actions: actions, current_claim: !shopee && detail ? {id:String(d.id),resource:d.resource,resource_id:String(d.resource_id),status:d.status,players:d.players,last_updated:d.last_updated} : null,
     buyer_description: text(shopee ? d.text_reason : d.description), affected_quantity: number(d.quantity),
     refund_amount: number(d.refund_amount), currency: text(d.currency),

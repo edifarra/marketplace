@@ -124,6 +124,14 @@ export async function getMercadoLivreAttachment(attachmentId: string, tag: strin
   });
 }
 
+export async function getMercadoLivreClaimAttachment(claimId: string, filename: string, account: MarketplaceAccountConfig) {
+  const accessToken = await getValidMercadoLivreAccessToken(account);
+  return fetch(`${ML_API}/post-purchase/v1/claims/${encodeURIComponent(claimId)}/attachments/${encodeURIComponent(filename)}/download`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+    cache: "no-store", signal: AbortSignal.timeout(20_000)
+  });
+}
+
 export async function sendMercadoLivrePostSaleMessage(input: { packId: string; sellerId: string; recipientId: string; text: string }, account: MarketplaceAccountConfig) {
   const accessToken = await getValidMercadoLivreAccessToken(account);
   const path = `/messages/packs/${encodeURIComponent(input.packId)}/sellers/${encodeURIComponent(input.sellerId)}?tag=post_sale`;

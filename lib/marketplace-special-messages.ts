@@ -7,6 +7,10 @@ export type MarketplaceAttachment = {
   isImage: boolean;
 };
 
+export function mercadoLivreClaimAttachments(raw: Record<string, any> | null | undefined): MarketplaceAttachment[] {
+  return mercadoLivreAttachments({ message_attachments: Array.isArray(raw?.attachments) ? raw.attachments.filter((a: any) => a && typeof a.filename === "string" && /^[a-zA-Z0-9_.-]+$/.test(a.filename) && a.filename !== "." && a.filename !== "..") : [] });
+}
+
 export function mercadoLivreAttachments(raw: Record<string, any> | null | undefined): MarketplaceAttachment[] {
   if (!Array.isArray(raw?.message_attachments)) return [];
   return raw.message_attachments.flatMap((attachment: Record<string, any>) => {

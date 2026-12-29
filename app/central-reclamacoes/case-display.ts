@@ -1,3 +1,4 @@
+import { officialClaimTitle } from "@/lib/mercado-livre-claim-reasons";
 import { humanLabel } from "./case-presentation";
 import { shopeeReturnReason } from "./shopee-presentation";
 import { productImageUrl } from "@/lib/product-image-source";
@@ -18,7 +19,7 @@ export function reputationLabel(row: any) {
 }
 export function caseReason(row:any) {
   if (row.marketplace === "shopee") return shopeeReturnReason(row.reason_code || row.reason || "");
-  return ({repentant_buyer:"O comprador se arrependeu"} as Record<string,string>)[row.reason_name] || humanLabel(row.reason) || humanLabel(row.reason_code) || (row.marketplace === "shopee" ? row.reason_code || "" : "");
+  return officialClaimTitle(row) || row.reason_code || "";
 }
 export function caseHeaderRow(initial:any, detail:any) {
   if (!detail) return initial;
@@ -30,9 +31,9 @@ export function caseHeaderRow(initial:any, detail:any) {
   return row;
 }
 export function claimDescription(row:any) {
-  if (row.reason_name === "repentant_buyer" && row.reason)
-    return "O comprador disse que chegou em boas condições, mas não quer mais o produto.";
-  return row.reason || row.buyer_description || "";
+  // Only a separately supplied description is shown; never invent the portal narrative.
+  const value = typeof row.buyer_description === "string" ? row.buyer_description.trim() : "";
+  return value && value !== caseReason(row) && value !== row.reason ? value : "";
 }
 export function sellerDeadline(row:any,deadlines:any[]) {
   if(row.status !== "opened")return null;

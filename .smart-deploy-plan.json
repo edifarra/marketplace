@@ -1,18 +1,26 @@
 {
   "schemaVersion": 1,
-  "base": "ee1dbe870c8e7c5481443a15250e9bedd14642f4",
+  "base": "d3778d7ad41cd62ccd306e007e42b1583c959aa8",
   "files": [
     ".smart-deploy-plan.json",
-    "docs/gmud-retencao-operacional-reclamacoes.md",
-    "docs/retention-fixtures/retention-operational-case-history-activation.sql",
-    "docs/retention-fixtures/retention-real-message-policy.sql",
-    "docs/retention-fixtures/retention-real-schema.sql",
-    "docs/retention-operational-case-history-archive.test.py",
-    "lib/inventory.ts",
-    "supabase/migrations/20261228210137_retention_operational_case_history_30d.sql",
-    "tests/retention-operational-case-history-postgres.test.mjs",
-    "tests/retention-operational-case-history-sql.test.mjs",
-    "tests/retention-real-schema-postgres.test.mjs"
+    "app/api/chats/attachments/[messageId]/route.ts",
+    "app/central-reclamacoes/case-detail-cache.ts",
+    "app/central-reclamacoes/case-display.ts",
+    "app/central-reclamacoes/case-grid.tsx",
+    "app/central-reclamacoes/cases.module.css",
+    "app/central-reclamacoes/claim-attachments.tsx",
+    "lib/marketplace-attachment-proxy.ts",
+    "lib/marketplace-case-domain.ts",
+    "lib/marketplace-case-enrichment.ts",
+    "lib/marketplace-case-list.ts",
+    "lib/marketplace-special-messages.ts",
+    "lib/mercado-livre-claim-reasons.ts",
+    "lib/mercado-livre.ts",
+    "scripts/validate-marketplace-claim-detail.ts",
+    "tests/marketplace-case-detail.test.ts",
+    "tests/marketplace-case-presentation.test.ts",
+    "tests/marketplace-claim-operations.test.ts",
+    "tests/marketplace-special-messages.test.ts"
   ],
   "dependenciesChanged": false
 }

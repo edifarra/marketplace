@@ -18,8 +18,8 @@ async function main() {
     const db=supabaseAdmin();
     const row=(await db.from('marketplace_cases').select('id,marketplace_account_id').eq('marketplace','mercado_livre').eq('case_type','claim').eq('external_case_id','5589264783').single().throwOnError()).data;
     const detail=await loadCaseDetail(row.id,db);assert.ok(detail);
-    assert.equal(caseReason(detail.row),'O comprador se arrependeu');
-    assert.equal(claimDescription(detail.row),'O comprador disse que chegou em boas condições, mas não quer mais o produto.');
+    assert.equal(caseReason(detail.row),'A minha compra chegou em boas condições, mas eu não a quero mais');
+    assert.equal(claimDescription(detail.row),'');
     assert.equal(reputationLabel(detail.row),'Não afeta sua reputação');
     assert.equal(detail.conversation?.external_conversation_id,'claim:5589264783');
     assert.equal(detail.conversation?.marketplace_account_id,row.marketplace_account_id);

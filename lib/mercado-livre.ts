@@ -397,8 +397,15 @@ export async function getMlBatch(ids: string[], params: URLSearchParams, accessT
     if ((error as { status?: number }).status !== 410) throw error;
     const result = [];
     for (const id of ids) {
-      const body = await mlGet(`/items/${encodeURIComponent(id)}`, accessToken);
-      result.push({ code: 200, body });
+      try {
+        const body = await mlGet(`/items/${encodeURIComponent(id)}`, accessToken);
+        if (body.id !== id) throw new Error("Identidade do anúncio divergente.");
+        result.push({ code: 200, body });
+      } catch (itemError) {
+        const code = (itemError as { status?: number }).status;
+        if (code !== 404 && code !== 410) throw itemError;
+        result.push({ code });
+      }
     }
     return result;
   }

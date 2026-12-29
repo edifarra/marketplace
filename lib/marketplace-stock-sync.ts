@@ -167,6 +167,7 @@ async function stepMercadoLivreSync(accountId: string, progress: StockSyncProgre
   let linkedListings = progress.linkedListings;
 
   for (const entry of details) {
+    if (entry.code === 404 || entry.code === 410) continue;
     if (entry.code && entry.code >= 400) {
       throw new Error(`Mercado Livre recusou a consulta de um lote de anuncios (HTTP ${entry.code}).`);
     }
@@ -355,7 +356,7 @@ async function syncShopeeAccount(accountId: string, progress: StockSyncProgress)
 async function finishProgress(progress: StockSyncProgress) {
   let deletedListings = progress.deletedListings;
   // An omitted ML search result is not evidence of permanent removal.
-  if (progress.runId && progress.marketplace !== "mercado_livre") {
+  if (progress.runId && progress.marketplace === "shopee") {
     deletedListings += await deleteListingsNotSeenInRun(progress.accountId, progress.runId, progress.itemIds);
   }
   const finished: StockSyncProgress = {

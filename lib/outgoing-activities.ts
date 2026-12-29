@@ -103,21 +103,8 @@ export async function processOutgoingActivities(limit = 10) {
       continue;
     }
     try {
-      if (activity.destination === "mercado_livre" && ["stock_update", "listing_update"].includes(activity.activity_type)) {
-        const link = await db.from("product_marketplaces").select("ml_finalized_at")
-          .eq("marketplace", activity.destination).eq("marketplace_account_id", activity.marketplace_account_id)
-          .eq("marketplace_product_id", activity.listing_id).maybeSingle().throwOnError();
-        if (link.data?.ml_finalized_at) {
-          const confirmed = { ...activity.confirmed_data, skipped: true, reason: "listing_finalized" };
-          const now = new Date().toISOString();
-          await db.from("outgoing_marketplace_activities").update({
-            status: "completed", confirmed_data: confirmed, processing_started_at: null, processed_at: now, updated_at: now
-          }).eq("id", activity.id).throwOnError();
-          await history(String(activity.id), Number(activity.attempt_count), "listing_check", "completed", confirmed);
-          results.push({ id: activity.id, ok: true, skipped: true });
-          continue;
-        }
-      }
+      const mlUpdate = activity.destination === "mercado_livre"
+        && ["stock_update", "listing_update"].includes(activity.activity_type);
       if (activity.activity_type === "stock_update" && activity.product_id && activity.stock_version !== null) {
         const current = await db.from("estoque").select("stock_version").eq("product_id", activity.product_id).maybeSingle().throwOnError();
         if (Number(current.data?.stock_version || 0) > Number(activity.stock_version)) {
@@ -134,6 +121,22 @@ export async function processOutgoingActivities(limit = 10) {
         activity.requested_data = await prepareActivityImageRequest(activity, prepareMarketplaceImages);
         await db.from("outgoing_marketplace_activities").update({ requested_data: activity.requested_data })
           .eq("id", activity.id).throwOnError();
+      }
+      if (mlUpdate) {
+        // The database serializes this dispatch decision with finalization on the same listing.
+        // A stale worker cannot claim another attempt's lease.
+        const dispatch = await db.from("outgoing_marketplace_activities")
+          .update({ ml_dispatch_started_at: new Date().toISOString() })
+          .eq("id", activity.id).eq("status", "processing")
+          .eq("processing_started_at", activity.processing_started_at).eq("attempt_count", activity.attempt_count)
+          .select("status,confirmed_data,processing_error").maybeSingle().throwOnError();
+        const decision = dispatch.data;
+        if (!decision || decision.status !== "processing") {
+          if (decision) await history(String(activity.id), Number(activity.attempt_count), "listing_check",
+            decision.status, { ...decision.confirmed_data, error: decision.processing_error });
+          results.push({ id: activity.id, ok: decision?.status === "completed", skipped: decision?.status === "completed" });
+          continue;
+        }
       }
       const confirmed: Record<string, any> = await executeAndConfirm(activity);
       await db.from("outgoing_marketplace_activities").update({ status: "completed", confirmed_data: activity.confirmed_data?.itemUpdateAccepted ? { ...activity.confirmed_data, ...confirmed } : confirmed,

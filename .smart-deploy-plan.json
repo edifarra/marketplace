@@ -12,6 +12,7 @@
     "lib/mercado-livre.ts",
     "lib/migration-stock.ts",
     "lib/outgoing-activities.ts",
+    "lib/product-point-sync.ts",
     "scripts/preview-ml-final.ts",
     "scripts/smart-test-runner.mjs",
     "supabase/migrations/20261229163500_ml_final_links.sql",

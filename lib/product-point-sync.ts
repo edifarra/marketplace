@@ -1,7 +1,6 @@
 import { activeTinyProductId } from "./tiny-product-link";
 import { getOperationalMercadoLivreAccounts, listMercadoLivreInventory } from "./mercado-livre";
-import { upsertMarketplaceItem } from "./migration-stock";
-import { importMarketplaceSku } from "./migration-stock";
+import { importMarketplaceSku, isFinalMarketplaceStatus, upsertMarketplaceItem } from "./migration-stock";
 import { getOperationalShopeeAccounts, listShopeeInventory } from "./shopee";
 import { supabaseAdmin } from "./supabase-admin";
 import { findTinyProductBySku, getTinyProductSnapshot } from "./tiny";
@@ -132,6 +131,10 @@ async function synchronizeMarketplaceListings(productId: string, sku: string, re
           status: item.status,
           rawData: item.rawData
         });
+        if (item.marketplace === "mercado_livre" && isFinalMarketplaceStatus(item.marketplace, item.status, item.rawData)) {
+          result.removedLinks.push(`${account.name}: anuncio ${item.listingId} finalizado pelo Mercado Livre.`);
+          continue;
+        }
         const linked = await marketplaceListingIsLinked(productId, item.accountId, item.listingId);
         if (linked) {
           result.listings.push({
@@ -146,6 +149,8 @@ async function synchronizeMarketplaceListings(productId: string, sku: string, re
           result.errors.push(`${item.accountName}: anuncio ${item.listingId} foi encontrado, mas o vinculo nao foi confirmado no banco.`);
         }
       }
+      // The ML search can omit an unavailable item or an item without a readable SKU.
+      if (account.marketplace !== "shopee") continue;
       const matchedIds = matches.map((item) => item.listingId);
       const removed = await removeMissingMarketplaceLinks(productId, account.id, matchedIds);
       result.removedLinks.push(...removed.map((listingId) => `${account.name}: vinculo do anuncio ${listingId} removido porque nao existe mais nesta conta.`));
@@ -172,9 +177,9 @@ async function removeMissingMarketplaceLinks(productId: string, accountId: strin
   const db = supabaseAdmin();
   const [marketplaceRows, listingRows] = await Promise.all([
     db.from("product_marketplaces").select("id,marketplace_product_id")
-      .eq("product_id", productId).eq("marketplace_account_id", accountId).throwOnError(),
+      .eq("marketplace", "shopee").eq("product_id", productId).eq("marketplace_account_id", accountId).throwOnError(),
     db.from("listings").select("id,external_listing_id")
-      .eq("product_id", productId).eq("marketplace_account_id", accountId).throwOnError()
+      .eq("marketplace", "shopee").eq("product_id", productId).eq("marketplace_account_id", accountId).throwOnError()
   ]);
   const keep = new Set(matchedIds);
   const staleMarketplace = (marketplaceRows.data || []).filter((row) => !keep.has(String(row.marketplace_product_id)));

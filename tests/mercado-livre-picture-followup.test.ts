@@ -25,7 +25,7 @@ async function fixture(run: (f: { rows: any[]; calls: Array<{url: URL; method: s
       if (url.pathname.endsWith("/rpc/claim_outgoing_marketplace_activity_queue")) {
         assert.equal(JSON.parse(String(init?.body)).p_include_photos, true);
         const claimed = rows.filter(r => ["queued","retry"].includes(r.status) || r.status === "completed" && r.photo_next_at);
-        for (const row of claimed) { if (row.status !== "completed") { row.status="processing"; row.attempt_count++; } else row.photo_lease_at = new Date().toISOString(); }
+        for (const row of claimed) { if (row.status !== "completed") { row.status="processing"; row.attempt_count++; row.processing_started_at = new Date().toISOString(); } else row.photo_lease_at = new Date().toISOString(); }
         return json(structuredClone(claimed));
       }
       if (url.pathname.endsWith("/rpc/requeue_outgoing_marketplace_activity")) {
@@ -37,7 +37,18 @@ async function fixture(run: (f: { rows: any[]; calls: Array<{url: URL; method: s
       if (url.pathname.endsWith("/product_images")) return json(sources.map((url,i) => ({id: "img-"+i,url,cloudinary_url: i===0 ? url : null,position:i+1})));
       if (url.pathname.endsWith("/outgoing_marketplace_activities") && method==="PATCH") {
         const id = url.searchParams.get("id")?.slice(3); const row=rows.find(r => r.id===id);
-        Object.assign(row,JSON.parse(String(init?.body))); return json(null);
+        const patch = JSON.parse(String(init?.body));
+        if (patch.ml_dispatch_started_at) {
+          assert.equal(url.searchParams.get("status"), "eq.processing");
+          assert.equal(url.searchParams.get("processing_started_at"), "eq." + row.processing_started_at);
+          assert.equal(url.searchParams.get("attempt_count"), "eq." + row.attempt_count);
+          if (row.finalizedBeforeDispatch) {
+            row.status = "completed";
+            row.confirmed_data = { skipped: true, reason: "listing_finalized" };
+            row.processing_started_at = null;
+          } else Object.assign(row, patch);
+        } else Object.assign(row, patch);
+        return json(url.searchParams.has("select") ? [row] : null);
       }
       return json(null);
     }
@@ -127,4 +138,12 @@ test("retomada apos PUT aceito reutiliza checkpoint sem preparar ou reenviar fot
 test("IDs sem URLs finais continuam pendentes", async () => fixture(async f => {
   f.setPhotos(ready.map(p=>({id:p.id}))); await f.process();
   assert.equal(f.rows[0].confirmed_data.pictureConfirmation.processingPending,true);
+}));
+
+test("finalização após captura bloqueia o envio de fotos sem reabrir a atividade", async () => fixture(async f => {
+  f.rows[0].finalizedBeforeDispatch = true;
+  assert.equal((await f.process()).completed, 1);
+  assert.equal(f.rows[0].confirmed_data.reason, "listing_finalized");
+  assert.equal(f.rows[0].ml_dispatch_started_at, undefined);
+  assert.equal(f.calls.some(c => c.url.hostname === "api.mercadolibre.com"), false);
 }));

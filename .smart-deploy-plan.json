@@ -16,6 +16,7 @@
     "scripts/preview-ml-final.ts",
     "scripts/smart-test-runner.mjs",
     "supabase/migrations/20261229163500_ml_final_links.sql",
+    "tests/mercado-livre-picture-followup.test.ts",
     "tests/ml-final-links-sql.test.mjs"
   ],
   "dependenciesChanged": false
